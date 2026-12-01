@@ -5,6 +5,9 @@ import * as svc from './service';
 import * as deliveryService from './academic-delivery-service';
 
 const who = (req: AuthRequest) => req.user?.name || 'System';
+/** 012 — ids for ObjectId actor fields (`who()` is a display name and fails the cast). */
+const actorUser = (req: AuthRequest) => req.user?.id;
+const actorPerson = (req: AuthRequest) => req.authScope?.personId;
 
 // ─── Stats ──────────────────────────────────────────────────
 export async function dashboardStats(req: AuthRequest, res: Response, next: NextFunction) {
@@ -864,7 +867,7 @@ export async function listHallTickets(req: AuthRequest, res: Response, next: Nex
 }
 
 export async function getHallTicket(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.getHallTicket(req.collegeId!, req.params.id as string)); } catch (e) { next(e); }
+  try { res.json(await svc.getHallTicket(req.collegeId!, req.params.id as string, req.authScope)); } catch (e) { next(e); }
 }
 
 // ═══ W02: Bulk Mark Entry ═══════════════════════════════════
@@ -872,7 +875,7 @@ export async function getHallTicket(req: AuthRequest, res: Response, next: NextF
 export async function bulkEnterExternalMarks(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId, courseId, examType, marks } = req.body;
-    const result = await svc.bulkEnterExternalMarks(req.collegeId!, semesterId, courseId, examType, marks, who(req));
+    const result = await svc.bulkEnterExternalMarks(req.collegeId!, semesterId, courseId, examType, marks, who(req), actorUser(req));
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -880,7 +883,7 @@ export async function bulkEnterExternalMarks(req: AuthRequest, res: Response, ne
 export async function validateExternalMarks(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId, courseId } = req.body;
-    const result = await svc.validateExternalMarks(req.collegeId!, semesterId, courseId, who(req));
+    const result = await svc.validateExternalMarks(req.collegeId!, semesterId, courseId, who(req), actorUser(req));
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -910,7 +913,7 @@ export async function computeSemesterResults(req: AuthRequest, res: Response, ne
 export async function transitionResultStatus(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId, targetStatus, boardDecision } = req.body;
-    const result = await svc.transitionResultStatus(req.collegeId!, semesterId, targetStatus, who(req), boardDecision);
+    const result = await svc.transitionResultStatus(req.collegeId!, semesterId, targetStatus, who(req), boardDecision, { role: req.user?.role, reason: req.body.reason });
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -1051,7 +1054,7 @@ export async function getAcademicPerformanceDashboard(req: AuthRequest, res: Res
   try {
     const semesterId = req.query.semesterId as string;
     if (!semesterId) throw new AppError(400, 'semesterId query param is required');
-    const result = await svc.getAcademicPerformanceDashboard(req.collegeId!, semesterId);
+    const result = await svc.getAcademicPerformanceDashboard(req.collegeId!, semesterId, req.authScope);
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -1096,7 +1099,7 @@ export async function appendAcademicHistory(req: AuthRequest, res: Response, nex
 export async function generateTranscript(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { studentId, transcriptType, semesterId } = req.body;
-    const result = await svc.generateTranscript(req.collegeId!, studentId, transcriptType, semesterId, who(req));
+    const result = await svc.generateTranscript(req.collegeId!, studentId, transcriptType, semesterId, who(req), actorPerson(req));
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -1168,17 +1171,11 @@ export async function generateAttendanceAlertsCtrl(req: AuthRequest, res: Respon
     res.json(await deliveryService.generateAttendanceAlerts(req.collegeId!, courseOfferingId, who(req)));
   } catch (e) { next(e); }
 }
-export async function submitCondonationCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.status(201).json(await deliveryService.submitCondonationRequest(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
-}
 export async function resolveCondonationCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.json(await deliveryService.resolveCondonationRequest(req.collegeId!, req.params.id as string, req.body, who(req))); } catch (e) { next(e); }
 }
 
 // ── CIE & Marks ────────────────────────────────────────────────────────
-export async function computeCIECtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await deliveryService.computeCIE(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
-}
 export async function computeBatchCIECtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { courseOfferingId } = req.body;
@@ -1186,13 +1183,7 @@ export async function computeBatchCIECtrl(req: AuthRequest, res: Response, next:
   } catch (e) { next(e); }
 }
 export async function bulkEnterExternalMarksCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.status(201).json(await deliveryService.bulkEnterExternalMarks(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
-}
-export async function validateExternalMarksCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try {
-    const { examScheduleId } = req.body;
-    res.json(await deliveryService.validateExternalMarks(req.collegeId!, examScheduleId, req.body, who(req)));
-  } catch (e) { next(e); }
+  try { res.status(201).json(await deliveryService.bulkEnterExternalMarks(req.collegeId!, req.body, who(req), actorUser(req))); } catch (e) { next(e); }
 }
 
 // ── Results & Promotion ────────────────────────────────────────────────
@@ -1200,19 +1191,13 @@ export async function computeResultsCtrl(req: AuthRequest, res: Response, next: 
   try { res.json(await deliveryService.computeSemesterResults(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
 }
 export async function publishResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await deliveryService.publishResults(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
+  try { res.json(await deliveryService.publishResults(req.collegeId!, req.body, who(req), { role: req.user?.role, reason: req.body.reason })); } catch (e) { next(e); }
 }
 export async function promoteStudentsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.json(await deliveryService.promoteStudents(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
 }
 export async function registerBacklogCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.status(201).json(await deliveryService.registerBacklog(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
-}
-export async function clearBacklogCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await deliveryService.clearBacklog(req.collegeId!, req.params.id as string, req.body, who(req))); } catch (e) { next(e); }
-}
-export async function submitRevaluationCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.status(201).json(await deliveryService.submitRevaluationRequest(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
 }
 
 // ── Exam Management ────────────────────────────────────────────────────
@@ -1222,14 +1207,11 @@ export async function checkHallTicketEligibilityCtrl(req: AuthRequest, res: Resp
     res.json(await deliveryService.checkHallTicketEligibility(req.collegeId!, studentId, semesterId));
   } catch (e) { next(e); }
 }
-export async function generateHallTicketsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.status(201).json(await deliveryService.generateHallTickets(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
-}
 export async function generateSeatingPlanCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.status(201).json(await deliveryService.generateSeatingPlan(req.collegeId!, req.params.id as string, req.body, who(req))); } catch (e) { next(e); }
+  try { res.status(201).json(await deliveryService.generateSeatingPlan(req.collegeId!, req.params.id as string, req.body, who(req), actorPerson(req))); } catch (e) { next(e); }
 }
 export async function assignInvigilationCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.status(201).json(await deliveryService.assignInvigilationDuty(req.collegeId!, req.params.id as string, req.body, who(req))); } catch (e) { next(e); }
+  try { res.status(201).json(await deliveryService.assignInvigilationDuty(req.collegeId!, req.params.id as string, req.body, who(req), actorPerson(req))); } catch (e) { next(e); }
 }
 
 // ── OBE ────────────────────────────────────────────────────────────────
@@ -1250,11 +1232,11 @@ export async function createAttainmentRunCtrl(req: AuthRequest, res: Response, n
 export async function getStudentAttendanceReportCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId } = req.query as any;
-    res.json(await deliveryService.getStudentAttendanceReport(req.collegeId!, req.params.id as string, semesterId));
+    res.json(await deliveryService.getStudentAttendanceReport(req.collegeId!, req.params.id as string, semesterId, req.authScope));
   } catch (e) { next(e); }
 }
 export async function getStudentAcademicSummaryCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await deliveryService.getStudentAcademicSummary(req.collegeId!, req.params.id as string)); } catch (e) { next(e); }
+  try { res.json(await deliveryService.getStudentAcademicSummary(req.collegeId!, req.params.id as string, req.authScope)); } catch (e) { next(e); }
 }
 export async function getCourseDeliveryProgressCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.json(await deliveryService.getCourseDeliveryProgress(req.collegeId!, req.params.id as string)); } catch (e) { next(e); }

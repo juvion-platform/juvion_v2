@@ -3152,8 +3152,10 @@ export async function applyMeritScholarshipBatch(
   maxRecipients: number,
   performedBy: string,
 ) {
+  // 012 P11 — merit is judged on official results only, never draft or in-review ones.
   const results = await SemesterResult.find({
     collegeId,
+    status: 'published',
     cgpa: { $gte: minCGPA },
   }).sort({ cgpa: -1 }).limit(maxRecipients).lean();
 

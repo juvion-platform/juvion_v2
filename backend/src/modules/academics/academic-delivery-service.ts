@@ -8,13 +8,10 @@ import { CondonationRequest } from '../../models/academic-ops/CondonationRequest
 import { InternalAssessment } from '../../models/academic-ops/InternalAssessment';
 import { InternalMark } from '../../models/academic-ops/InternalMark';
 import { ExternalMark } from '../../models/academic-ops/ExternalMark';
-import { GradeCard } from '../../models/academic-ops/GradeCard';
 import { SemesterResult } from '../../models/academic-ops/SemesterResult';
 import { ExamSchedule } from '../../models/academic-ops/ExamSchedule';
 import { ExamRegistration } from '../../models/academic-ops/ExamRegistration';
-import { HallTicket } from '../../models/academic-ops/HallTicket';
 import { Backlog } from '../../models/academic-ops/Backlog';
-import { RevaluationRequest } from '../../models/academic-ops/RevaluationRequest';
 import { PromotionDecision } from '../../models/academic-ops/PromotionDecision';
 import { SeatingPlan } from '../../models/academic-ops/SeatingPlan';
 import { InvigilationRoster } from '../../models/academic-ops/InvigilationRoster';
@@ -26,13 +23,15 @@ import { Section } from '../../models/academic-structure/Section';
 import { Semester } from '../../models/academic-structure/Semester';
 import { ElectiveAllocation } from '../../models/academic-ops/ElectiveAllocation';
 import { CourseOutcome } from '../../models/academic-ops/CourseOutcome';
-import { Course } from '../../models/academic-ops/Course';
 import { LessonPlan } from '../../models/academic-ops/LessonPlan';
 import { Student } from '../../models/people/Student';
 import { FinancialHold } from '../../models/finance/FinancialHold';
 import { AppError } from '../../middleware/errorHandler';
 import { attendanceCategory, courseAttendanceFor } from './attendance-formula';
 import { createAuditLog } from '../../shared/audit';
+import { computeGradesForSemester, computeSemesterResults as computeSemesterResultsAuthoritative } from './service';
+import { assertStudentVisible, isSelfScoped, lockedStudentIds, overrideReason } from './result-visibility';
+import type { AuthScope } from '../../shared/rbac/types';
 import { paginate as _paginate } from '../../shared/pagination';
 import * as feePinService from '../finance/fee-pin-service';
 import { FeeStructureNotFoundError } from '../finance/fee-pin-service';
@@ -459,41 +458,6 @@ export async function generateAttendanceAlerts(
   return { alertCount, totalStudents: enrollments.length };
 }
 
-/**
- * 10. Submit condonation request
- */
-export async function submitCondonationRequest(
-  collegeId: string,
-  data: { studentId: string; courseOfferingId: string; reason: string; supportingDocUrl?: string },
-  performedBy: string,
-) {
-  const offering = await CourseOffering.findOne({ _id: data.courseOfferingId, collegeId }).select('semesterId').lean();
-  if (!offering) throw new AppError(404, 'Course offering not found');
-
-  const request = await CondonationRequest.create({
-    collegeId,
-    studentId: data.studentId,
-    courseOfferingId: data.courseOfferingId,
-    semesterId: offering.semesterId,
-    reason: data.reason,
-    description: data.reason,
-    supportingDocuments: data.supportingDocUrl ? [data.supportingDocUrl] : [],
-    classesRequested: 0,
-    status: 'submitted',
-  });
-
-  await createAuditLog({
-    collegeId,
-    entityType: 'CondonationRequest',
-    entityId: String(request._id),
-    entityName: `Condonation request for student ${data.studentId}`,
-    action: 'create',
-    changes: [{ field: 'status', displayName: 'Status', oldValue: null, newValue: 'submitted' }],
-    performedBy,
-  });
-
-  return request;
-}
 
 /**
  * 11. Resolve condonation request
@@ -636,12 +600,16 @@ export async function bulkEnterExternalMarks(
   collegeId: string,
   data: { examScheduleId: string; marks: Array<{ studentId: string; marksObtained: number }> },
   performedBy: string,
+  actorUserId?: string,
 ) {
   const schedule = await ExamSchedule.findOne({ _id: data.examScheduleId, collegeId }).lean();
   if (!schedule) throw new AppError(404, 'Exam schedule not found');
 
   const created: string[] = [];
+  const locked = schedule.examType === 'regular' ? await lockedStudentIds(collegeId, String(schedule.semesterId)) : new Set<string>();
+  const skippedLocked: string[] = [];
   for (const m of data.marks) {
+    if (locked.has(String(m.studentId))) { skippedLocked.push(String(m.studentId)); continue; }
     const result = m.marksObtained >= 100 * 0.4 ? 'pass' : 'fail';
     await ExternalMark.findOneAndUpdate(
       { collegeId, studentId: m.studentId, courseId: schedule.courseId, semesterId: schedule.semesterId, examType: schedule.examType },
@@ -654,7 +622,7 @@ export async function bulkEnterExternalMarks(
         maxMarks: 100,
         marksObtained: m.marksObtained,
         result,
-        enteredBy: performedBy,
+        enteredBy: actorUserId,
       },
       { upsert: true, new: true },
     );
@@ -671,72 +639,10 @@ export async function bulkEnterExternalMarks(
     performedBy,
   });
 
-  return { entered: created.length };
+  return { entered: created.length, skippedLocked };
 }
 
-/**
- * 15. Validate external marks for an exam schedule
- */
-export async function validateExternalMarks(
-  collegeId: string,
-  examScheduleId: string,
-  data: { validatedBy: string },
-  performedBy: string,
-) {
-  const schedule = await ExamSchedule.findOne({ _id: examScheduleId, collegeId }).lean();
-  if (!schedule) throw new AppError(404, 'Exam schedule not found');
 
-  const result = await ExternalMark.updateMany(
-    {
-      collegeId,
-      courseId: schedule.courseId,
-      semesterId: schedule.semesterId,
-      examType: schedule.examType,
-      validatedBy: { $exists: false },
-    },
-    {
-      validatedBy: data.validatedBy,
-      validatedAt: new Date(),
-    },
-  );
-
-  await createAuditLog({
-    collegeId,
-    entityType: 'ExternalMark',
-    entityId: examScheduleId,
-    entityName: `External marks validation for exam ${examScheduleId}`,
-    action: 'update',
-    changes: [{ field: 'validated', displayName: 'Marks Validated', oldValue: 0, newValue: result.modifiedCount }],
-    performedBy,
-  });
-
-  return { validated: result.modifiedCount };
-}
-
-/**
- * 16. Compute grade from CIE + external marks (pure helper, not async)
- */
-export function computeGrade(
-  cieMarks: number,
-  externalMarks: number,
-  _totalMarks: number,
-): { totalMarks: number; grade: string; gradePoints: number } {
-  // Internal = 40%, External = 60%
-  const total = Math.round((cieMarks * 0.4 + externalMarks * 0.6) * 100) / 100;
-
-  let grade: string;
-  let gradePoints: number;
-
-  if (total >= 90) { grade = 'S'; gradePoints = 10; }
-  else if (total >= 80) { grade = 'A'; gradePoints = 9; }
-  else if (total >= 70) { grade = 'B'; gradePoints = 8; }
-  else if (total >= 60) { grade = 'C'; gradePoints = 7; }
-  else if (total >= 50) { grade = 'D'; gradePoints = 6; }
-  else if (total >= 40) { grade = 'E'; gradePoints = 5; }
-  else { grade = 'F'; gradePoints = 0; }
-
-  return { totalMarks: total, grade, gradePoints };
-}
 
 
 // ═══════════════════════════════════════════════════════════════
@@ -751,149 +657,24 @@ export async function computeSemesterResults(
   data: { semesterId: string; programmeId: string },
   performedBy: string,
 ) {
-  // Get all enrollments for this semester
-  const enrollments = await Enrollment.find({
-    collegeId,
-    semesterId: data.semesterId,
-    status: { $in: ['enrolled', 'completed'] },
-  }).lean();
-
-  // Group enrollments by student
-  const studentCourseMap = new Map<string, Array<{ courseOfferingId: string }>>();
-  for (const e of enrollments) {
-    const sid = String(e.studentId);
-    if (!studentCourseMap.has(sid)) studentCourseMap.set(sid, []);
-    studentCourseMap.get(sid)!.push({ courseOfferingId: String(e.courseOfferingId) });
+  // 012 — one computation: this route keeps its programme filter and response
+  // shape but delegates to service.ts (its own 40/60 S–F scale and cgpa = sgpa are gone).
+  const programmeStudents = await Student.find({ collegeId, programmeId: data.programmeId, status: 'active' }).select('_id').lean();
+  const studentIds = programmeStudents.map((st) => String(st._id));
+  const grades = await computeGradesForSemester(collegeId, data.semesterId, performedBy, { studentIds });
+  let results: Awaited<ReturnType<typeof computeSemesterResultsAuthoritative>> = { skippedLocked: [], incomplete: [], processed: 0, results: [] };
+  try {
+    results = await computeSemesterResultsAuthoritative(collegeId, data.semesterId, performedBy, { studentIds });
+  } catch (e) {
+    if (!(e instanceof AppError && e.statusCode === 404)) throw e; // no grade cards for this programme yet
   }
-
-  // Filter to students in the given programme
-  const programmeStudents = await Student.find({
-    collegeId,
-    programmeId: data.programmeId,
-    status: 'active',
-  }).select('_id').lean();
-
-  const programmeStudentIds = new Set(programmeStudents.map(s => String(s._id)));
-
-  let computed = 0;
-  let total = 0;
-
-  for (const [studentId, courses] of studentCourseMap) {
-    if (!programmeStudentIds.has(studentId)) continue;
-    total++;
-
-    // Get course offerings with their courses to find credits
-    const offeringIds = courses.map(c => c.courseOfferingId);
-    const courseOfferings = await CourseOffering.find({
-      _id: { $in: offeringIds },
-      collegeId,
-    }).lean();
-
-    const courseIds = courseOfferings.map(co => co.courseId);
-    const courseDocs = await Course.find({
-      _id: { $in: courseIds },
-      collegeId,
-    }).lean();
-
-    const creditMap = new Map<string, number>();
-    for (const c of courseDocs) {
-      creditMap.set(String(c._id), c.credits);
-    }
-
-    let totalCreditsRegistered = 0;
-    let totalCreditsEarned = 0;
-    let sumWeightedGP = 0;
-    let backlogCount = 0;
-
-    for (const co of courseOfferings) {
-      const courseId = String(co.courseId);
-      const credits = creditMap.get(courseId) ?? 0;
-      totalCreditsRegistered += credits;
-
-      // Get external mark
-      const extMark = await ExternalMark.findOne({
-        collegeId,
-        studentId,
-        courseId: co.courseId,
-        semesterId: data.semesterId,
-      }).lean();
-
-      // Compute CIE
-      let cieScore = 0;
-      try {
-        const cieResult = await computeCIE(collegeId, { courseOfferingId: String(co._id), studentId }, performedBy);
-        cieScore = cieResult.cieMarks;
-      } catch {
-        // No internal marks available
-      }
-
-      const extScore = extMark ? extMark.marksObtained : 0;
-      const gradeResult = computeGrade(cieScore, extScore, 100);
-
-      // Create/update GradeCard
-      await GradeCard.findOneAndUpdate(
-        { collegeId, studentId, semesterId: data.semesterId, courseId: co.courseId },
-        {
-          collegeId,
-          studentId,
-          semesterId: data.semesterId,
-          courseId: co.courseId,
-          internalMarks: Math.round(cieScore * 0.4 * 100) / 100,
-          externalMarks: Math.round(extScore * 0.6 * 100) / 100,
-          totalMarks: gradeResult.totalMarks,
-          grade: gradeResult.grade,
-          gradePoints: gradeResult.gradePoints,
-          credits,
-          result: gradeResult.grade === 'F' ? 'fail' : 'pass',
-        },
-        { upsert: true, new: true },
-      );
-
-      if (gradeResult.grade === 'F') {
-        backlogCount++;
-      } else {
-        totalCreditsEarned += credits;
-      }
-      sumWeightedGP += credits * gradeResult.gradePoints;
-    }
-
-    const sgpa = totalCreditsRegistered > 0
-      ? Math.round((sumWeightedGP / totalCreditsRegistered) * 100) / 100
-      : 0;
-
-    const resultStatus = backlogCount > 0 ? 'fail' : 'pass';
-
-    await SemesterResult.findOneAndUpdate(
-      { collegeId, studentId, semesterId: data.semesterId },
-      {
-        collegeId,
-        studentId,
-        semesterId: data.semesterId,
-        sgpa,
-        cgpa: sgpa, // CGPA requires aggregation across semesters; set to SGPA initially
-        totalCreditsEarned,
-        totalCreditsRegistered,
-        backlogs: backlogCount,
-        result: resultStatus,
-        status: 'computed',
-      },
-      { upsert: true, new: true },
-    );
-
-    computed++;
-  }
-
-  await createAuditLog({
-    collegeId,
-    entityType: 'SemesterResult',
-    entityId: data.semesterId,
-    entityName: `Semester results computation`,
-    action: 'create',
-    changes: [{ field: 'computed', displayName: 'Results Computed', oldValue: 0, newValue: computed }],
-    performedBy,
-  });
-
-  return { computed, total };
+  const skippedLocked = [...new Set([...grades.skippedLocked, ...results.skippedLocked])];
+  return {
+    computed: results.processed,
+    total: results.processed + results.incomplete.length + skippedLocked.length,
+    incomplete: grades.incomplete,
+    skippedLocked,
+  };
 }
 
 /**
@@ -903,20 +684,14 @@ export async function publishResults(
   collegeId: string,
   data: { semesterId: string; programmeId: string; publishedBy: string },
   performedBy: string,
+  actor: { role?: string; reason?: string } = {},
 ) {
-  // Verify all results are computed
-  const pending = await SemesterResult.countDocuments({
-    collegeId,
-    semesterId: data.semesterId,
-    status: { $in: ['draft'] },
-  });
-
-  if (pending > 0) {
-    throw new AppError(400, `${pending} results are still in draft state. Compute all results before publishing.`);
-  }
-
+  // 012 — publication follows approval (computed → board_review → approved → published)
+  // and now honours the programme the caller named.
+  const override = overrideReason(actor.role, actor.reason);
+  const programmeStudents = await Student.find({ collegeId, programmeId: data.programmeId }).select('_id').lean();
   const result = await SemesterResult.updateMany(
-    { collegeId, semesterId: data.semesterId, status: 'computed' },
+    { collegeId, semesterId: data.semesterId, status: 'approved', studentId: { $in: programmeStudents.map((st) => st._id) } },
     { status: 'published', publishedAt: new Date() },
   );
 
@@ -926,7 +701,10 @@ export async function publishResults(
     entityId: data.semesterId,
     entityName: `Results publication for semester ${data.semesterId}`,
     action: 'update',
-    changes: [{ field: 'status', displayName: 'Status', oldValue: 'computed', newValue: 'published' }],
+    changes: [
+      { field: 'status', displayName: 'Status', oldValue: 'approved', newValue: `published (${result.modifiedCount} records, programme ${data.programmeId})` },
+      ...(override ? [{ field: 'override', displayName: 'Administrator override', oldValue: null, newValue: `${actor.role}: ${override}` }] : []),
+    ],
     performedBy,
   });
 
@@ -1143,123 +921,7 @@ export async function registerBacklog(
   return backlog;
 }
 
-/**
- * 21. Clear a backlog
- */
-export async function clearBacklog(
-  collegeId: string,
-  backlogId: string,
-  data: { grade: string; gradePoints: number },
-  performedBy: string,
-) {
-  const backlog = await Backlog.findOne({ _id: backlogId, collegeId });
-  if (!backlog) throw new AppError(404, 'Backlog not found');
 
-  const oldStatus = backlog.currentStatus;
-  backlog.currentStatus = 'cleared';
-  backlog.clearedGrade = data.grade;
-  backlog.clearedAt = new Date();
-  await backlog.save();
-
-  // Check if all backlogs for this student+semester are cleared
-  const remainingBacklogs = await Backlog.countDocuments({
-    collegeId,
-    studentId: backlog.studentId,
-    semesterId: backlog.semesterId,
-    currentStatus: { $ne: 'cleared' },
-  });
-
-  // If all cleared, recompute CGPA (update SemesterResult)
-  if (remainingBacklogs === 0) {
-    const semResult = await SemesterResult.findOne({
-      collegeId,
-      studentId: backlog.studentId,
-      semesterId: backlog.semesterId,
-    });
-    if (semResult) {
-      // Update the grade card for the cleared course
-      await GradeCard.findOneAndUpdate(
-        { collegeId, studentId: backlog.studentId, semesterId: backlog.semesterId, courseId: backlog.courseId },
-        { grade: data.grade, gradePoints: data.gradePoints, result: 'pass' },
-      );
-
-      // Recompute SGPA from all grade cards
-      const gradeCards = await GradeCard.find({
-        collegeId,
-        studentId: backlog.studentId,
-        semesterId: backlog.semesterId,
-      }).lean();
-
-      let sumWGP = 0;
-      let sumCredits = 0;
-      for (const gc of gradeCards) {
-        sumWGP += gc.credits * gc.gradePoints;
-        sumCredits += gc.credits;
-      }
-      const newSgpa = sumCredits > 0 ? Math.round((sumWGP / sumCredits) * 100) / 100 : 0;
-      semResult.sgpa = newSgpa;
-      semResult.backlogs = 0;
-      semResult.result = 'pass';
-      await semResult.save();
-    }
-  }
-
-  await createAuditLog({
-    collegeId,
-    entityType: 'Backlog',
-    entityId: String(backlog._id),
-    entityName: `Backlog clearance ${String(backlog._id)}`,
-    action: 'update',
-    changes: [{ field: 'status', displayName: 'Status', oldValue: oldStatus, newValue: 'cleared' }],
-    performedBy,
-  });
-
-  return backlog;
-}
-
-/**
- * 22. Submit revaluation request
- */
-export async function submitRevaluationRequest(
-  collegeId: string,
-  data: { studentId: string; examScheduleId: string; courseOfferingId: string; reason: string },
-  performedBy: string,
-) {
-  const schedule = await ExamSchedule.findOne({ _id: data.examScheduleId, collegeId }).lean();
-  if (!schedule) throw new AppError(404, 'Exam schedule not found');
-
-  const extMark = await ExternalMark.findOne({
-    collegeId,
-    studentId: data.studentId,
-    courseId: schedule.courseId,
-    semesterId: schedule.semesterId,
-  }).lean();
-
-  const request = await RevaluationRequest.create({
-    collegeId,
-    studentId: data.studentId,
-    courseId: schedule.courseId,
-    semesterId: schedule.semesterId,
-    examType: schedule.examType,
-    originalMarks: extMark ? extMark.marksObtained : 0,
-    reason: data.reason,
-    status: 'submitted',
-    feePaid: false,
-    submittedAt: new Date(),
-  });
-
-  await createAuditLog({
-    collegeId,
-    entityType: 'RevaluationRequest',
-    entityId: String(request._id),
-    entityName: `Revaluation request for student ${data.studentId}`,
-    action: 'create',
-    changes: [{ field: 'status', displayName: 'Status', oldValue: null, newValue: 'submitted' }],
-    performedBy,
-  });
-
-  return request;
-}
 
 
 // ═══════════════════════════════════════════════════════════════
@@ -1324,89 +986,6 @@ export async function checkHallTicketEligibility(
   };
 }
 
-/**
- * 24. Generate hall tickets for eligible students
- */
-export async function generateHallTickets(
-  collegeId: string,
-  data: { semesterId: string; programmeId: string },
-  performedBy: string,
-) {
-  const students = await Student.find({
-    collegeId,
-    programmeId: data.programmeId,
-    status: 'active',
-  }).select('_id rollNumber').lean();
-
-  let generated = 0;
-  let ineligible = 0;
-
-  for (const student of students) {
-    const eligibility = await checkHallTicketEligibility(collegeId, String(student._id), data.semesterId);
-
-    if (eligibility.eligible) {
-      // Get exam schedules for student's courses
-      const enrollments = await Enrollment.find({
-        collegeId,
-        studentId: student._id,
-        semesterId: data.semesterId,
-        status: 'enrolled',
-      }).lean();
-
-      const offeringIds = enrollments.map(e => e.courseOfferingId);
-      const offerings = await CourseOffering.find({
-        _id: { $in: offeringIds },
-        collegeId,
-      }).lean();
-
-      const courseIds = offerings.map(o => o.courseId);
-      const schedules = await ExamSchedule.find({
-        collegeId,
-        semesterId: data.semesterId,
-        courseId: { $in: courseIds },
-      }).lean();
-
-      const courses = schedules.map(s => ({
-        courseId: s.courseId,
-        examDate: s.date,
-        venue: s.venue,
-      }));
-
-      const htNumber = `HT-${data.semesterId.slice(-4)}-${(student.rollNumber ?? String(student._id).slice(-6)).toUpperCase()}`;
-
-      await HallTicket.findOneAndUpdate(
-        { collegeId, studentId: student._id, semesterId: data.semesterId },
-        {
-          collegeId,
-          studentId: student._id,
-          semesterId: data.semesterId,
-          hallTicketNumber: htNumber,
-          examType: 'regular',
-          courses,
-          eligibilityStatus: 'eligible',
-          issuedAt: new Date(),
-          status: 'issued',
-        },
-        { upsert: true, new: true },
-      );
-      generated++;
-    } else {
-      ineligible++;
-    }
-  }
-
-  await createAuditLog({
-    collegeId,
-    entityType: 'HallTicket',
-    entityId: data.semesterId,
-    entityName: `Hall ticket generation for semester ${data.semesterId}`,
-    action: 'create',
-    changes: [{ field: 'generated', displayName: 'Hall Tickets', oldValue: 0, newValue: generated }],
-    performedBy,
-  });
-
-  return { generated, ineligible };
-}
 
 /**
  * 25. Generate seating plan — AI placeholder
@@ -1416,6 +995,7 @@ export async function generateSeatingPlan(
   examScheduleId: string,
   data: { venues: string[]; studentsPerRoom?: number },
   performedBy: string,
+  actorPersonId?: string,
 ) {
   const schedule = await ExamSchedule.findOne({ _id: examScheduleId, collegeId }).lean();
   if (!schedule) throw new AppError(404, 'Exam schedule not found');
@@ -1450,7 +1030,7 @@ export async function generateSeatingPlan(
         capacity: studentsPerRoom,
         assignments,
         status: 'draft',
-        generatedBy: performedBy,
+        generatedBy: actorPersonId,
       });
     }
   }
@@ -1476,6 +1056,7 @@ export async function assignInvigilationDuty(
   examScheduleId: string,
   data: { facultyIds: string[] },
   performedBy: string,
+  actorPersonId?: string,
 ) {
   const schedule = await ExamSchedule.findOne({ _id: examScheduleId, collegeId }).lean();
   if (!schedule) throw new AppError(404, 'Exam schedule not found');
@@ -1499,7 +1080,7 @@ export async function assignInvigilationDuty(
     examScheduleId,
     duties,
     status: 'draft',
-    generatedBy: performedBy,
+    generatedBy: actorPersonId,
   });
 
   await createAuditLog({
@@ -1859,7 +1440,9 @@ export async function getStudentAttendanceReport(
   collegeId: string,
   studentId: string,
   semesterId: string,
+  authScope?: AuthScope,
 ) {
+  await assertStudentVisible(collegeId, studentId, authScope);
   const summaries = await AttendanceSummary.find({
     collegeId,
     studentId,
@@ -1875,10 +1458,13 @@ export async function getStudentAttendanceReport(
 export async function getStudentAcademicSummary(
   collegeId: string,
   studentId: string,
+  authScope?: AuthScope,
 ) {
+  await assertStudentVisible(collegeId, studentId, authScope);
   const semesterResults = await SemesterResult.find({
     collegeId,
     studentId,
+    ...(isSelfScoped(authScope) ? { status: 'published' } : {}),
   }).sort({ createdAt: 1 }).lean();
 
   let totalCredits = 0;

@@ -538,6 +538,7 @@ export const bulkEnterExternalMarksSchema = z.object({
     studentId: z.string().min(1),
     marksObtained: z.number().min(0),
     maxMarks: z.number().positive(),
+    absent: z.boolean().optional(),
   })).min(1),
 });
 
@@ -564,6 +565,7 @@ export const transitionResultStatusSchema = z.object({
   semesterId: z.string().min(1),
   targetStatus: z.enum(['board_review', 'approved', 'published']),
   boardDecision: z.string().optional(),
+  reason: z.string().max(500).optional(),
 });
 
 // ═══ W02: Revaluation Requests ═══════════════════════════════
@@ -678,7 +680,7 @@ export const resolveCondonationSchema = z.object({ approved: z.boolean(), approv
 export const bulkExternalMarksSchema = z.object({ examScheduleId: z.string().min(1), marks: z.array(z.object({ studentId: z.string(), marksObtained: z.number() })).min(1) });
 export const validateMarksSchema = z.object({ validatedBy: z.string().min(1) });
 export const computeResultsSchema = z.object({ semesterId: z.string().min(1), programmeId: z.string().min(1) });
-export const publishResultsSchema = z.object({ semesterId: z.string().min(1), programmeId: z.string().min(1), publishedBy: z.string().min(1) });
+export const publishResultsSchema = z.object({ semesterId: z.string().min(1), programmeId: z.string().min(1), publishedBy: z.string().min(1), reason: z.string().max(500).optional() });
 export const promoteStudentsSchema = z.object({ semesterId: z.string().min(1), programmeId: z.string().min(1) });
 export const registerBacklogSchema = z.object({ studentId: z.string().min(1), courseOfferingId: z.string().min(1), semesterId: z.string().min(1), examType: z.string().optional() });
 export const submitRevaluationSchema = z.object({ studentId: z.string().min(1), examScheduleId: z.string().min(1), courseOfferingId: z.string().min(1), reason: z.string().min(1) });

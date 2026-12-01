@@ -1,3 +1,4 @@
+import { restrictToPublished, isSelfScoped, assertResultNotLocked, lockedStudentIds, overrideReason, RESULT_LOCKED_STATUSES } from './result-visibility';
 import { Regulation } from '../../models/academic-structure/Regulation';
 import { Programme } from '../../models/academic-structure/Programme';
 import { Department } from '../../models/academic-structure/Department';
@@ -1009,18 +1010,32 @@ export async function listExternalMarks(collegeId: string, page: number, limit: 
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
   return paginate(ExternalMark, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE, 'courseId', 'semesterId'] as any);
 }
-export async function createExternalMark(collegeId: string, data: any, _performedBy: string) {
+/** 012 — regular-attempt marks freeze with the semester result; other attempts are Phase 6. */
+async function assertMarkNotLocked(collegeId: string, mark: { studentId?: unknown; semesterId?: unknown; examType?: unknown }) {
+  if ((mark.examType ?? 'regular') === 'regular') await assertResultNotLocked(collegeId, mark.studentId, mark.semesterId);
+}
+export async function createExternalMark(collegeId: string, data: any, performedBy: string) {
+  await assertMarkNotLocked(collegeId, data);
   const doc = await ExternalMark.create({ ...data, collegeId });
+  await createAuditLog({ collegeId, entityType: 'ExternalMark', entityId: String(doc._id), entityName: String(doc._id), action: 'create', changes: [], performedBy });
   return doc;
 }
-export async function updateExternalMark(collegeId: string, id: string, data: any, _performedBy: string) {
+export async function updateExternalMark(collegeId: string, id: string, data: any, performedBy: string) {
+  const existing = await ExternalMark.findOne({ _id: id, collegeId }).lean();
+  if (!existing) throw new AppError(404, 'External mark not found');
+  await assertMarkNotLocked(collegeId, existing);
+  await assertMarkNotLocked(collegeId, { ...existing, ...data });
   const doc = await ExternalMark.findOneAndUpdate({ _id: id, collegeId }, { $set: data }, { new: true });
   if (!doc) throw new AppError(404, 'External mark not found');
+  await createAuditLog({ collegeId, entityType: 'ExternalMark', entityId: id, entityName: id, action: 'update', changes: [], performedBy });
   return doc;
 }
-export async function deleteExternalMark(collegeId: string, id: string, _performedBy: string) {
-  const doc = await ExternalMark.findOneAndDelete({ _id: id, collegeId });
-  if (!doc) throw new AppError(404, 'External mark not found');
+export async function deleteExternalMark(collegeId: string, id: string, performedBy: string) {
+  const existing = await ExternalMark.findOne({ _id: id, collegeId }).lean();
+  if (!existing) throw new AppError(404, 'External mark not found');
+  await assertMarkNotLocked(collegeId, existing);
+  await ExternalMark.deleteOne({ _id: id, collegeId });
+  await createAuditLog({ collegeId, entityType: 'ExternalMark', entityId: id, entityName: id, action: 'delete', changes: [], performedBy });
   return { deleted: true };
 }
 
@@ -1031,20 +1046,31 @@ export async function listGradeCards(collegeId: string, page: number, limit: num
   if (semesterId) filter.semesterId = semesterId;
   if (studentId) filter.studentId = studentId;
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
+  await restrictToPublished(filter, collegeId, authScope);
   return paginate(GradeCard, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE, 'courseId', 'semesterId'] as any);
 }
-export async function createGradeCard(collegeId: string, data: any, _performedBy: string) {
+export async function createGradeCard(collegeId: string, data: any, performedBy: string) {
+  await assertResultNotLocked(collegeId, data.studentId, data.semesterId);
   const doc = await GradeCard.create({ ...data, collegeId });
+  await createAuditLog({ collegeId, entityType: 'GradeCard', entityId: String(doc._id), entityName: String(doc._id), action: 'create', changes: [], performedBy });
   return doc;
 }
-export async function updateGradeCard(collegeId: string, id: string, data: any, _performedBy: string) {
+export async function updateGradeCard(collegeId: string, id: string, data: any, performedBy: string) {
+  const existing = await GradeCard.findOne({ _id: id, collegeId }).lean();
+  if (!existing) throw new AppError(404, 'Grade card not found');
+  await assertResultNotLocked(collegeId, existing.studentId, existing.semesterId);
+  await assertResultNotLocked(collegeId, data.studentId ?? existing.studentId, data.semesterId ?? existing.semesterId);
   const doc = await GradeCard.findOneAndUpdate({ _id: id, collegeId }, { $set: data }, { new: true });
   if (!doc) throw new AppError(404, 'Grade card not found');
+  await createAuditLog({ collegeId, entityType: 'GradeCard', entityId: id, entityName: id, action: 'update', changes: [], performedBy });
   return doc;
 }
-export async function deleteGradeCard(collegeId: string, id: string, _performedBy: string) {
-  const doc = await GradeCard.findOneAndDelete({ _id: id, collegeId });
-  if (!doc) throw new AppError(404, 'Grade card not found');
+export async function deleteGradeCard(collegeId: string, id: string, performedBy: string) {
+  const existing = await GradeCard.findOne({ _id: id, collegeId }).lean();
+  if (!existing) throw new AppError(404, 'Grade card not found');
+  await assertResultNotLocked(collegeId, existing.studentId, existing.semesterId);
+  await GradeCard.deleteOne({ _id: id, collegeId });
+  await createAuditLog({ collegeId, entityType: 'GradeCard', entityId: id, entityName: id, action: 'delete', changes: [], performedBy });
   return { deleted: true };
 }
 
@@ -1054,20 +1080,41 @@ export async function listSemesterResults(collegeId: string, page: number, limit
   const filter: any = { collegeId };
   if (semesterId) filter.semesterId = semesterId;
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
+  if (isSelfScoped(authScope)) filter.status = 'published';
   return paginate(SemesterResult, filter, page, limit, { cgpa: -1 }, [STUDENT_POPULATE, 'semesterId'] as any);
 }
-export async function createSemesterResult(collegeId: string, data: any, _performedBy: string) {
+/** 012 — status moves only through computation and /semester-results/transition. */
+export async function createSemesterResult(collegeId: string, data: any, performedBy: string) {
+  if (data.status && !['draft', 'computed'].includes(data.status)) {
+    throw new AppError(400, 'A semester result can only be created as draft or computed; use the result transition to submit, approve or publish.');
+  }
+  if ('publishedAt' in data) throw new AppError(400, 'publishedAt is set only by publication.');
   const doc = await SemesterResult.create({ ...data, collegeId });
+  await createAuditLog({ collegeId, entityType: 'SemesterResult', entityId: String(doc._id), entityName: String(doc._id), action: 'create', changes: [], performedBy });
   return doc;
 }
-export async function updateSemesterResult(collegeId: string, id: string, data: any, _performedBy: string) {
+export async function updateSemesterResult(collegeId: string, id: string, data: any, performedBy: string) {
+  if ('status' in data || 'publishedAt' in data) {
+    throw new AppError(400, 'Result status changes only through the result transition.');
+  }
+  const existing = await SemesterResult.findOne({ _id: id, collegeId }).lean();
+  if (!existing) throw new AppError(404, 'Semester result not found');
+  if ((RESULT_LOCKED_STATUSES as readonly string[]).includes(existing.status ?? "")) {
+    throw new AppError(409, 'This semester result is approved or published; it can be changed only through a result correction.');
+  }
   const doc = await SemesterResult.findOneAndUpdate({ _id: id, collegeId }, { $set: data }, { new: true });
   if (!doc) throw new AppError(404, 'Semester result not found');
+  await createAuditLog({ collegeId, entityType: 'SemesterResult', entityId: id, entityName: id, action: 'update', changes: [], performedBy });
   return doc;
 }
-export async function deleteSemesterResult(collegeId: string, id: string, _performedBy: string) {
-  const doc = await SemesterResult.findOneAndDelete({ _id: id, collegeId });
-  if (!doc) throw new AppError(404, 'Semester result not found');
+export async function deleteSemesterResult(collegeId: string, id: string, performedBy: string) {
+  const existing = await SemesterResult.findOne({ _id: id, collegeId }).lean();
+  if (!existing) throw new AppError(404, 'Semester result not found');
+  if ((RESULT_LOCKED_STATUSES as readonly string[]).includes(existing.status ?? "")) {
+    throw new AppError(409, 'This semester result is approved or published; it can be changed only through a result correction.');
+  }
+  await SemesterResult.deleteOne({ _id: id, collegeId });
+  await createAuditLog({ collegeId, entityType: 'SemesterResult', entityId: id, entityName: id, action: 'delete', changes: [], performedBy });
   return { deleted: true };
 }
 
@@ -3211,11 +3258,12 @@ export async function listHallTickets(collegeId: string, page: number, limit: nu
   if (semesterId) filter.semesterId = semesterId;
   if (studentId) filter.studentId = studentId;
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
+  if (isSelfScoped(authScope)) filter.status = 'issued';
   return paginate(HallTicket, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE, 'semesterId', 'courses.courseId'] as any);
 }
 
-export async function getHallTicket(collegeId: string, id: string) {
-  const doc = await HallTicket.findOne({ _id: id, collegeId })
+export async function getHallTicket(collegeId: string, id: string, authScope?: AuthScope) {
+  const doc = await HallTicket.findOne({ _id: id, collegeId, ...(isSelfScoped(authScope) ? { status: 'issued' } : {}) })
     .populate(STUDENT_POPULATE)
     .populate('semesterId')
     .populate('courses.courseId');
@@ -3234,10 +3282,13 @@ export async function bulkEnterExternalMarks(
     studentId: string;
     marksObtained: number;
     maxMarks: number;
+    absent?: boolean;
   }>,
   performedBy: string,
+  actorUserId?: string,
 ): Promise<{
   entered: number;
+  skippedLocked: string[];
   anomaliesDetected: number;
   results: Array<{
     studentId: string;
@@ -3263,8 +3314,11 @@ export async function bulkEnterExternalMarks(
     result: string;
   }> = [];
   let anomaliesDetected = 0;
+  const locked = examType === 'regular' ? await lockedStudentIds(collegeId, semesterId) : new Set<string>();
+  const skippedLocked: string[] = [];
 
   for (const entry of marks) {
+    if (locked.has(String(entry.studentId))) { skippedLocked.push(String(entry.studentId)); continue; }
     // Anomaly detection
     const anomalyFlags: string[] = [];
 
@@ -3288,7 +3342,8 @@ export async function bulkEnterExternalMarks(
 
     // Determine result
     let result: string;
-    if (entry.marksObtained === 0) {
+    // 012 — absence is explicit; a recorded 0 is a failing mark, not an absence.
+    if (entry.absent === true) {
       result = 'absent';
     } else if (entry.marksObtained >= 0.4 * entry.maxMarks) {
       result = 'pass';
@@ -3308,7 +3363,7 @@ export async function bulkEnterExternalMarks(
         maxMarks: entry.maxMarks,
         marksObtained: entry.marksObtained,
         result,
-        enteredBy: performedBy,
+        enteredBy: actorUserId, // a User ref — performedBy is the display name
         anomalyFlags,
       },
       { upsert: true, new: true },
@@ -3338,7 +3393,7 @@ export async function bulkEnterExternalMarks(
     performedBy,
   });
 
-  return { entered: results.length, anomaliesDetected, results };
+  return { entered: results.length, skippedLocked, anomaliesDetected, results };
 }
 
 export async function validateExternalMarks(
@@ -3346,10 +3401,11 @@ export async function validateExternalMarks(
   semesterId: string,
   courseId: string,
   performedBy: string,
+  actorUserId?: string,
 ): Promise<{ validated: number }> {
   const result = await ExternalMark.updateMany(
     { collegeId, semesterId, courseId, validatedBy: null },
-    { $set: { validatedBy: performedBy, validatedAt: new Date() } },
+    { $set: { validatedBy: actorUserId, validatedAt: new Date() } },
   );
 
   await createAuditLog({
@@ -3406,9 +3462,11 @@ export function computeGrade(
   }
 
   // Look up grading scale
-  const entry = gradingScale.find(
-    (g) => totalMarksPercent >= g.minMarks && totalMarksPercent <= g.maxMarks,
-  );
+  // 012 — highest band whose lower bound is met. Matching on [min, max] left
+  // gaps between integer bands (89.5 % fell between 80–89 and 90–100 → F).
+  const entry = [...gradingScale]
+    .sort((a, b) => b.minMarks - a.minMarks)
+    .find((g) => totalMarksPercent >= g.minMarks);
 
   if (entry) {
     return { grade: entry.grade, gradePoints: entry.gradePoints, result: 'pass' };
@@ -3422,7 +3480,12 @@ export async function computeGradesForSemester(
   collegeId: string,
   semesterId: string,
   performedBy: string,
+  opts: { studentIds?: string[] } = {},
 ): Promise<{
+  /** 012 — no regular external mark, or no computable internal marks: nothing written. */
+  incomplete: Array<{ studentId: string; courseId: string; reason: 'external_missing' | 'internal_missing' }>;
+  /** 012 — result approved/published: left untouched. */
+  skippedLocked: string[];
   processed: number;
   passed: number;
   failed: number;
@@ -3437,6 +3500,10 @@ export async function computeGradesForSemester(
 }> {
   // 1. Get all CourseOfferings for this semester
   const offerings = await CourseOffering.find({ collegeId, semesterId });
+  const locked = await lockedStudentIds(collegeId, semesterId);
+  const only = opts.studentIds ? new Set(opts.studentIds.map(String)) : null;
+  const incomplete: Array<{ studentId: string; courseId: string; reason: 'external_missing' | 'internal_missing' }> = [];
+  const skippedLocked = new Set<string>();
 
   let processed = 0;
   let passed = 0;
@@ -3477,8 +3544,12 @@ export async function computeGradesForSemester(
       const studentId = String(enrollment.studentId);
       const courseId = String(offering.courseId);
       const courseOfferingId = String(offering._id);
+      if (only && !only.has(studentId)) continue;
+      if (locked.has(studentId)) { skippedLocked.add(studentId); continue; }
 
       // 4a. Get CIE marks
+      // 012 — missing data is not a zero: an unavailable CIE or an absent
+      // regular external mark leaves the course `incomplete`, nothing written.
       let cieMarks = 0;
       let totalCIEMarks = 0;
       try {
@@ -3486,18 +3557,25 @@ export async function computeGradesForSemester(
         cieMarks = cieResult.cieMarks;
         totalCIEMarks = cieResult.totalCIEMarks;
       } catch (_e) {
-        // CIE not available — use 0
+        incomplete.push({ studentId, courseId, reason: 'internal_missing' });
+        continue;
       }
 
-      // 4b. Get external marks
+      // 4b. Get external marks — the regular attempt only (supplementary/improvement are Phase 6)
       const extMark = await ExternalMark.findOne({
         collegeId,
         studentId: enrollment.studentId,
         courseId: offering.courseId,
         semesterId,
+        examType: 'regular',
       });
-      const externalMarks = extMark ? extMark.marksObtained : 0;
-      const externalMax = extMark ? extMark.maxMarks : 100;
+      if (!extMark) {
+        incomplete.push({ studentId, courseId, reason: 'external_missing' });
+        continue;
+      }
+      const isAbsent = extMark.result === 'absent';
+      const externalMarks = extMark.marksObtained;
+      const externalMax = extMark.maxMarks;
 
       // 4c. Compute total
       const internalMarks = cieMarks;
@@ -3507,15 +3585,18 @@ export async function computeGradesForSemester(
       const totalMarksPercent = totalMax > 0 ? (totalMarks / totalMax) * 100 : 0;
 
       // 4d. Compute grade
-      const gradeResult = computeGrade(
-        totalMarksPercent,
-        internalMarks,
-        internalMax,
-        externalMarks,
-        externalMax,
-        gradingScale,
-        passingCriteria,
-      );
+      // Interim (Phase 5 makes it policy-driven): absent → AB, 0 points, backlog kept.
+      const gradeResult: { grade: string; gradePoints: number; result: 'pass' | 'fail' | 'absent' } = isAbsent
+        ? { grade: 'AB', gradePoints: 0, result: 'absent' }
+        : computeGrade(
+          totalMarksPercent,
+          internalMarks,
+          internalMax,
+          externalMarks,
+          externalMax,
+          gradingScale,
+          passingCriteria,
+        );
 
       // 4e. Upsert GradeCard
       await GradeCard.findOneAndUpdate(
@@ -3537,17 +3618,20 @@ export async function computeGradesForSemester(
       );
 
       // 4f. If fail, create Backlog
-      if (gradeResult.result === 'fail') {
+      if (gradeResult.result !== 'pass') {
+        // 012 — recomputation must not reset an existing backlog's attempts or status.
         await Backlog.findOneAndUpdate(
           { collegeId, studentId: enrollment.studentId, courseId: offering.courseId },
           {
-            collegeId,
-            studentId: enrollment.studentId,
-            courseId: offering.courseId,
-            semesterId,
-            originalExamType: 'regular',
-            attempts: 1,
-            currentStatus: 'created',
+            $setOnInsert: {
+              collegeId,
+              studentId: enrollment.studentId,
+              courseId: offering.courseId,
+              semesterId,
+              originalExamType: 'regular',
+              attempts: 1,
+              currentStatus: 'created',
+            },
           },
           { upsert: true, new: true },
         );
@@ -3584,7 +3668,7 @@ export async function computeGradesForSemester(
     performedBy,
   });
 
-  return { processed, passed, failed, backlogsCreated, gradeCards };
+  return { incomplete, skippedLocked: [...skippedLocked], processed, passed, failed, backlogsCreated, gradeCards };
 }
 
 // ═══ W02: SGPA/CGPA Computation ═══════════════════════════════
@@ -3626,7 +3710,12 @@ export async function computeSemesterResults(
   collegeId: string,
   semesterId: string,
   performedBy: string,
+  opts: { studentIds?: string[] } = {},
 ): Promise<{
+  /** 012 — approved/published results are never recomputed in place. */
+  skippedLocked: string[];
+  /** 012 — enrolled courses without a grade card: no result written. */
+  incomplete: string[];
   processed: number;
   results: Array<{
     studentId: string;
@@ -3640,9 +3729,21 @@ export async function computeSemesterResults(
 }> {
   // 1. Get all unique studentIds who have GradeCards for this semester
   const semGradeCards = await GradeCard.find({ collegeId, semesterId }).lean();
-  const studentIds = [...new Set(semGradeCards.map(gc => String(gc.studentId)))];
+  const only = opts.studentIds ? new Set(opts.studentIds.map(String)) : null;
+  const locked = await lockedStudentIds(collegeId, semesterId);
+  const allIds = [...new Set(semGradeCards.map(gc => String(gc.studentId)))].filter((id) => !only || only.has(id));
+  const skippedLocked = allIds.filter((id) => locked.has(id));
+  // 012 — a student with an enrolled course still lacking a grade card is incomplete:
+  // an SGPA over a subset of courses is wrong, so no result is written for them.
+  const enrolled = await Enrollment.find({ collegeId, semesterId, status: { $in: ['enrolled', 'completed'] } }).select('studentId').lean();
+  const enrolledCount = new Map<string, number>();
+  for (const e of enrolled) enrolledCount.set(String(e.studentId), (enrolledCount.get(String(e.studentId)) ?? 0) + 1);
+  const cardCount = new Map<string, number>();
+  for (const gc of semGradeCards) cardCount.set(String(gc.studentId), (cardCount.get(String(gc.studentId)) ?? 0) + 1);
+  const incomplete = allIds.filter((id) => !locked.has(id) && (cardCount.get(id) ?? 0) < (enrolledCount.get(id) ?? 0));
+  const studentIds = allIds.filter((id) => !locked.has(id) && !incomplete.includes(id));
 
-  if (studentIds.length === 0) {
+  if (allIds.length === 0) {
     throw new AppError(404, 'No grade cards found for the given semester');
   }
 
@@ -3684,7 +3785,7 @@ export async function computeSemesterResults(
       .reduce((sum, gc) => sum + gc.credits, 0);
 
     // 2f. Backlogs = number of GradeCards with result = 'fail' this semester
-    const backlogs = studentSemCards.filter(gc => gc.result === 'fail').length;
+    const backlogs = studentSemCards.filter(gc => gc.result !== 'pass').length;
 
     // 2g. Result: fail if any backlogs, else pass
     const result = backlogs > 0 ? 'fail' : 'pass';
@@ -3726,7 +3827,7 @@ export async function computeSemesterResults(
     performedBy,
   });
 
-  return { processed: results.length, results };
+  return { skippedLocked, incomplete, processed: results.length, results };
 }
 
 // ═══ W02: Result Publication Workflow ═══════════════════════════
@@ -3743,9 +3844,12 @@ export async function transitionResultStatus(
   targetStatus: 'board_review' | 'approved' | 'published',
   performedBy: string,
   boardDecision?: string,
+  actor: { role?: string; reason?: string } = {},
 ): Promise<{ updated: number }> {
   const fromStatus = RESULT_TRANSITION_MAP[targetStatus];
   if (!fromStatus) throw new AppError(400, `Invalid target status: ${targetStatus}`);
+  // 012 P1 — an administrator approving/publishing is an override: it needs a reason and is audited as one.
+  const override = targetStatus === 'board_review' ? undefined : overrideReason(actor.role, actor.reason);
 
   const updateFields: any = { status: targetStatus };
   if (targetStatus === 'approved' && boardDecision) {
@@ -3773,7 +3877,7 @@ export async function transitionResultStatus(
       displayName: 'Result Status Transition',
       oldValue: fromStatus,
       newValue: `${targetStatus} (${count} records)`,
-    }],
+    }, ...(override ? [{ field: 'override', displayName: 'Administrator override', oldValue: null, newValue: `${actor.role}: ${override}` }] : [])],
     performedBy,
   });
 
@@ -3796,6 +3900,7 @@ export async function listRevaluationRequests(
   if (studentId) filter.studentId = studentId;
   if (status) filter.status = status;
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
+  await restrictToPublished(filter, collegeId, authScope);
   return paginate(RevaluationRequest, filter, page, limit, { submittedAt: -1 }, [STUDENT_POPULATE, 'courseId', 'semesterId'] as any);
 }
 
@@ -3916,6 +4021,7 @@ export async function listBacklogs(
   if (semesterId) filter.semesterId = semesterId;
   if (status) filter.currentStatus = status;
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
+  await restrictToPublished(filter, collegeId, authScope);
   return paginate(Backlog, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE, 'courseId', 'semesterId'] as any);
 }
 
@@ -4942,6 +5048,7 @@ export async function feedComplianceEvidence(
 export async function getAcademicPerformanceDashboard(
   collegeId: string,
   semesterId: string,
+  authScope?: AuthScope,
 ): Promise<{
   semesterId: string;
   passRate: number;
@@ -4953,7 +5060,16 @@ export async function getAcademicPerformanceDashboard(
   topPerformers: Array<{ studentId: string; cgpa: number }>;
 }> {
   // 1. SemesterResults → passRate, avgSGPA, avgCGPA, totalStudents
-  const semesterResults = await SemesterResult.find({ collegeId, semesterId }).lean();
+  // 012 — a cohort dashboard: not for students/parents, official (published) results only,
+  // narrowed to the caller's students when the scope is department- or assignment-limited.
+  if (isSelfScoped(authScope)) throw new AppError(403, 'Access denied');
+  const resultFilter: Record<string, unknown> = { collegeId, semesterId, status: 'published' };
+  if (authScope && (authScope.departmentOnly || authScope.assignedVia?.length)) {
+    const studentFilter: Record<string, unknown> = { collegeId };
+    applyAuthScope(studentFilter, authScope, { departmentField: 'branchId', selfField: 'personId' });
+    resultFilter.studentId = { $in: (await Student.find(studentFilter).select('_id').lean()).map((st) => st._id) };
+  }
+  const semesterResults = await SemesterResult.find(resultFilter).lean();
   const totalStudents = semesterResults.length;
   const passCount = semesterResults.filter(r => r.result === 'pass').length;
   const passRate = totalStudents > 0 ? Math.round((passCount / totalStudents) * 10000) / 100 : 0;
@@ -4966,7 +5082,7 @@ export async function getAcademicPerformanceDashboard(
   const backlogCount = semesterResults.filter(r => r.backlogs > 0).length;
 
   // 2. GradeCards → grade distribution
-  const gradeCards = await GradeCard.find({ collegeId, semesterId }).lean();
+  const gradeCards = await GradeCard.find({ collegeId, semesterId, studentId: { $in: semesterResults.map((r) => r.studentId) } }).lean();
   const gradeDistribution: Record<string, number> = {};
   for (const gc of gradeCards) {
     const grade = gc.grade;
@@ -5330,13 +5446,16 @@ export async function generateTranscript(
   transcriptType: string,
   semesterId: string | undefined,
   performedBy: string,
+  actorPersonId?: string,
 ): Promise<Record<string, unknown>> {
+  if (!actorPersonId) throw new AppError(400, 'Your account is not linked to a person record; a transcript records the issuing person.');
   let data: Record<string, unknown>;
 
   if (transcriptType === 'semester') {
     if (!semesterId) throw new AppError(400, 'semesterId is required for semester transcript');
+    const semesterResult = await SemesterResult.findOne({ collegeId, studentId, semesterId, status: 'published' }).lean();
+    if (!semesterResult) throw new AppError(409, 'A transcript can be generated only from a published semester result.');
     const gradeCards = await GradeCard.find({ collegeId, studentId, semesterId }).lean();
-    const semesterResult = await SemesterResult.findOne({ collegeId, studentId, semesterId }).lean();
     data = {
       transcriptType: 'semester',
       studentId,
@@ -5361,8 +5480,9 @@ export async function generateTranscript(
       } : null,
     };
   } else if (transcriptType === 'consolidated') {
-    const gradeCards = await GradeCard.find({ collegeId, studentId }).lean();
-    const semesterResults = await SemesterResult.find({ collegeId, studentId }).lean();
+    // 012 — official documents use published semesters only.
+    const semesterResults = await SemesterResult.find({ collegeId, studentId, status: 'published' }).lean();
+    const gradeCards = await GradeCard.find({ collegeId, studentId, semesterId: { $in: semesterResults.map((r) => r.semesterId) } }).lean();
     data = {
       transcriptType: 'consolidated',
       studentId,
@@ -5389,7 +5509,7 @@ export async function generateTranscript(
     };
   } else {
     // provisional
-    const semesterResults = await SemesterResult.find({ collegeId, studentId }).lean();
+    const semesterResults = await SemesterResult.find({ collegeId, studentId, status: 'published' }).lean();
     const latestResult = semesterResults.sort((a, b) => {
       const aTime = a.publishedAt ? new Date(a.publishedAt).getTime() : 0;
       const bTime = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
@@ -5420,7 +5540,7 @@ export async function generateTranscript(
     data,
     status: 'generated',
     generatedAt: new Date(),
-    generatedBy: performedBy,
+    generatedBy: actorPersonId,
     fileUrl: undefined, // PDF generation stub — not implemented yet
   });
 
