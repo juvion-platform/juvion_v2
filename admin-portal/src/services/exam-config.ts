@@ -54,7 +54,8 @@ export const updateQuestionPaper = (id: string, data: any) => api.put(`${BASE}/q
 export const deleteQuestionPaper = (id: string) => api.delete(`${BASE}/question-papers/${id}`).then((r) => r.data);
 
 // ─── SignatureType ────────────────────────────────────────────────
-export const listSignatureTypes = () => api.get(`${BASE}/signatures`).then((r) => r.data as { items: any[] });
+export const listSignatureTypes = (search?: string) =>
+  api.get(`${BASE}/signatures`, { params: search ? { search } : {} }).then((r) => r.data as { items: any[] });
 export const getSignatureType = (id: string) => api.get(`${BASE}/signatures/${id}`).then((r) => r.data);
 export const createSignatureType = (data: any) => api.post(`${BASE}/signatures`, data).then((r) => r.data);
 export const updateSignatureType = (id: string, data: any) => api.put(`${BASE}/signatures/${id}`, data).then((r) => r.data);

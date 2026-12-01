@@ -48,4 +48,52 @@ describe('DashboardLayout navigation visibility', () => {
     const items = getVisibleNavItems(NAV_ITEMS, canReadAll, undefined);
     expect(items.length).toBe(NAV_ITEMS.length);
   });
+
+  describe('Examination Branch sidebar visibility by persona (AC7.1)', () => {
+    function checkerFrom(grants: string[]) {
+      return (mod: string, action: string, sub?: string): boolean => {
+        if (grants.includes('*:*') || grants.includes(`${mod}:*`) || grants.includes(`${mod}:${action}`)) {
+          return true;
+        }
+        if (sub) return grants.includes(`${mod}/${sub}:${action}`);
+        return grants.some((g) => g.startsWith(`${mod}/`) && g.endsWith(`:${action}`));
+      };
+    }
+
+    it.each([
+      ['Super Admin', ['*:*'], undefined, true],
+      ['Institution Admin', ['*:*'], undefined, true],
+      ['Exam Controller (ST-EXAM)', ['academics:read', 'academics/exams:create', 'academics/exams:update', 'academics/exams:delete', 'academics/evaluation:create', 'academics/results:create'], ['academics'], true],
+      ['Principal (L-PRIN)', ['academics:read', 'academics/results:approve'], undefined, true],
+      ['HOD (F-HOD)', ['academics:read', 'academics:create', 'academics:update', 'academics:delete'], undefined, true],
+      ['Faculty (F-FAC)', ['academics:read', 'academics/attendance:create', 'academics/marks:create', 'academics/coursework:create'], undefined, false],
+      ['Student (L-STU)', ['academics:read'], undefined, false],
+      ['Parent (L-PAR)', ['academics:read'], ['academics', 'finance', 'welfare', 'people'], false],
+      ['Registrar (ST-REG)', ['academics:read', 'people:read'], ['people', 'academics'], false],
+      ['TPO (ST-TPO)', ['academics:read', 'placement:read'], ['placement', 'student-dev'], false],
+      ['IQAC (ST-IQAC)', ['academics:read', 'compliance:read'], ['compliance', 'academics'], false],
+      ['Classroom Coord (ST-ACOPS-CR)', ['academics:read'], ['academics', 'student-dev', 'people'], false],
+      ['Course Coord (ST-ACOPS-CC)', ['academics:read', 'academics/course-offerings:create', 'academics/lesson-plans:update', 'academics/internal-assessments:create'], ['academics'], false],
+    ])('%s → Examination Branch visible: %s', (_persona, grants, accessibleModules, expected) => {
+      const hasPermission = checkerFrom(grants);
+      const visible = getVisibleNavItems(
+        NAV_ITEMS,
+        (m) => hasPermission(m, 'read'),
+        accessibleModules,
+        hasPermission,
+      );
+      expect(visible.some((i) => i.label === 'Examination Branch')).toBe(expected);
+    });
+
+    it('exposes exactly the 4 Phase 1 active children under Examination Branch', () => {
+      const examNav = NAV_ITEMS.find((i) => i.label === 'Examination Branch');
+      expect(examNav?.to).toBe('/exams');
+      expect(examNav?.children).toEqual([
+        { to: '/exams/overview', label: 'Overview' },
+        { to: '/exams/sessions', label: 'Examination Sessions' },
+        { to: '/exams/policies', label: 'Examination Policies' },
+        { to: '/exams/configuration', label: 'Configuration' },
+      ]);
+    });
+  });
 });
