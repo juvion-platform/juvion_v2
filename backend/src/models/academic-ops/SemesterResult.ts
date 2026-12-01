@@ -7,6 +7,7 @@ export interface ISemesterResult extends Document {
   boardDecision?: string;
   publishedAt?: Date;
   status?: string;
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<ISemesterResult>({
@@ -23,6 +24,7 @@ const schema = new Schema<ISemesterResult>({
   boardDecision: { type: String },
   publishedAt: { type: Date },
   status: { type: String, enum: ['draft', 'computed', 'board_review', 'approved', 'published'], default: 'draft' },
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, semesterId: 1 }, { unique: true });

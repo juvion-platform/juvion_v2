@@ -4,6 +4,9 @@ import { authorize, tagRbac } from '../../middleware/authorize';
 import { validate } from '../../middleware/validate';
 import * as ctrl from './controller';
 import * as examCfg from './exam-config-controller';
+import * as examSess from './exam-session-controller';
+import * as examPol from './exam-policy-controller';
+import * as examDash from './exam-dashboard-controller';
 import * as classExc from './class-exception-controller';
 import {
   createRegulationSchema, updateRegulationSchema,
@@ -91,6 +94,16 @@ import {
   aggregatePOAttainmentSchema,
   createAttainmentRunSchema,
   createClassExceptionBodySchema, classExceptionListQuerySchema, classExceptionPreviewQuerySchema,
+  createExamRoomSchema, updateExamRoomSchema,
+  createEvaluatorSchema, updateEvaluatorSchema,
+  createGradeTemplateSchema, updateGradeTemplateSchema,
+  createExamCentreTemplateSchema, updateExamCentreTemplateSchema,
+  createQuestionPaperSchema, updateQuestionPaperSchema,
+  createSignatureTypeSchema, updateSignatureTypeSchema,
+  createMoocSubjectSchema, updateMoocSubjectSchema,
+  createExamSessionSchema, updateExamSessionSchema, transitionExamSessionSchema,
+  createExamPolicySchema, updateExamPolicyVersionSchema, createExamPolicyVersionSchema,
+  examDashboardQuerySchema,
 } from './validation';
 
 const router = Router();
@@ -530,50 +543,70 @@ router.get('/offerings/:id/delivery-progress', authorize('academics', 'read', { 
 router.get('/exam-calendar', authorize('academics', 'read', { subDomain: 'exams' }), ctrl.getExamCalendarCtrl);
 router.get('/enrollment-count', authorize('academics', 'read', { subDomain: 'structure' }), ctrl.getSemesterEnrollmentCountCtrl);
 
-// ─── Strategic Gap 6 — Examination administration depth (Phase A) ─────
-// Master-data CRUD for the 7 new exam-config entities. Validation
-// schemas deferred to Phase B; v1 leans on Mongoose schema enums +
-// service-layer 404s, same as the existing exam-management endpoints.
-router.get   ('/exam-config/rooms',                 authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.listExamRooms);
-router.get   ('/exam-config/rooms/:id',             authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.getExamRoom);
-router.post  ('/exam-config/rooms',                 authorize('academics', 'create', { subDomain: 'exams' }), examCfg.createExamRoom);
-router.put   ('/exam-config/rooms/:id',             authorize('academics', 'update', { subDomain: 'exams' }), examCfg.updateExamRoom);
-router.delete('/exam-config/rooms/:id',             authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteExamRoom);
+// ─── Examination Branch Phase 1 (Overview, Sessions, Policies, Validated Config) ─────
+router.get('/exams/dashboard', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, validate(examDashboardQuerySchema, 'query'), examDash.getExamDashboardCtrl);
 
-router.get   ('/exam-config/evaluators',            authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.listEvaluators);
-router.get   ('/exam-config/evaluators/:id',        authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.getEvaluator);
-router.post  ('/exam-config/evaluators',            authorize('academics', 'create', { subDomain: 'exams' }), examCfg.createEvaluator);
-router.put   ('/exam-config/evaluators/:id',        authorize('academics', 'update', { subDomain: 'exams' }), examCfg.updateEvaluator);
-router.delete('/exam-config/evaluators/:id',        authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteEvaluator);
+// Exam Sessions
+router.get('/exam-sessions', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examSess.listExamSessionsCtrl);
+router.get('/exam-sessions/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examSess.getExamSessionCtrl);
+router.get('/exam-sessions/:id/history', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examSess.getExamSessionHistoryCtrl);
+router.post('/exam-sessions', authorize('academics', 'create', { subDomain: 'exams' }), validate(createExamSessionSchema), examSess.createExamSessionCtrl);
+router.put('/exam-sessions/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateExamSessionSchema), examSess.updateExamSessionCtrl);
+router.post('/exam-sessions/:id/transition', authorize('academics', 'update', { subDomain: 'exams' }), validate(transitionExamSessionSchema), examSess.transitionExamSessionCtrl);
+router.delete('/exam-sessions/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examSess.deleteExamSessionCtrl);
 
-router.get   ('/exam-config/grade-templates',       authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.listGradeTemplates);
-router.get   ('/exam-config/grade-templates/:id',   authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.getGradeTemplate);
-router.post  ('/exam-config/grade-templates',       authorize('academics', 'create', { subDomain: 'exams' }), examCfg.createGradeTemplate);
-router.put   ('/exam-config/grade-templates/:id',   authorize('academics', 'update', { subDomain: 'exams' }), examCfg.updateGradeTemplate);
-router.delete('/exam-config/grade-templates/:id',   authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteGradeTemplate);
+// Versioned Examination Policies
+router.get('/exam-policies', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examPol.listExamPoliciesCtrl);
+router.get('/exam-policies/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examPol.getExamPolicyCtrl);
+router.get('/exam-policies/:id/history', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examPol.getExamPolicyHistoryCtrl);
+router.post('/exam-policies', authorize('academics', 'create', { subDomain: 'exams' }), validate(createExamPolicySchema), examPol.createExamPolicyCtrl);
+router.put('/exam-policies/:id/versions/:versionId', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateExamPolicyVersionSchema), examPol.updateExamPolicyVersionCtrl);
+router.post('/exam-policies/:id/versions', authorize('academics', 'create', { subDomain: 'exams' }), validate(createExamPolicyVersionSchema), examPol.createNextPolicyVersionCtrl);
+router.post('/exam-policies/:id/versions/:versionId/publish', authorize('academics', 'update', { subDomain: 'exams' }), examPol.publishExamPolicyVersionCtrl);
+router.post('/exam-policies/:id/archive', authorize('academics', 'update', { subDomain: 'exams' }), examPol.archiveExamPolicyCtrl);
+router.delete('/exam-policies/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examPol.deleteExamPolicyCtrl);
 
-router.get   ('/exam-config/centre-templates',      authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.listExamCentreTemplates);
-router.get   ('/exam-config/centre-templates/:id',  authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.getExamCentreTemplate);
-router.post  ('/exam-config/centre-templates',      authorize('academics', 'create', { subDomain: 'exams' }), examCfg.createExamCentreTemplate);
-router.put   ('/exam-config/centre-templates/:id',  authorize('academics', 'update', { subDomain: 'exams' }), examCfg.updateExamCentreTemplate);
-router.delete('/exam-config/centre-templates/:id',  authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteExamCentreTemplate);
+// Master-data CRUD for the 7 exam-config entities (Zod validated + ref-protected)
+router.get('/exam-config/rooms', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.listExamRooms);
+router.get('/exam-config/rooms/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.getExamRoom);
+router.post('/exam-config/rooms', authorize('academics', 'create', { subDomain: 'exams' }), validate(createExamRoomSchema), examCfg.createExamRoom);
+router.put('/exam-config/rooms/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateExamRoomSchema), examCfg.updateExamRoom);
+router.delete('/exam-config/rooms/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteExamRoom);
 
-router.get   ('/exam-config/question-papers',       authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.listQuestionPapers);
-router.get   ('/exam-config/question-papers/:id',   authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.getQuestionPaper);
-router.post  ('/exam-config/question-papers',       authorize('academics', 'create', { subDomain: 'exams' }), examCfg.createQuestionPaper);
-router.put   ('/exam-config/question-papers/:id',   authorize('academics', 'update', { subDomain: 'exams' }), examCfg.updateQuestionPaper);
-router.delete('/exam-config/question-papers/:id',   authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteQuestionPaper);
+router.get('/exam-config/evaluators', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.listEvaluators);
+router.get('/exam-config/evaluators/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.getEvaluator);
+router.post('/exam-config/evaluators', authorize('academics', 'create', { subDomain: 'exams' }), validate(createEvaluatorSchema), examCfg.createEvaluator);
+router.put('/exam-config/evaluators/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateEvaluatorSchema), examCfg.updateEvaluator);
+router.delete('/exam-config/evaluators/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteEvaluator);
 
-router.get   ('/exam-config/signatures',            authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.listSignatureTypes);
-router.get   ('/exam-config/signatures/:id',        authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.getSignatureType);
-router.post  ('/exam-config/signatures',            authorize('academics', 'create', { subDomain: 'exams' }), examCfg.createSignatureType);
-router.put   ('/exam-config/signatures/:id',        authorize('academics', 'update', { subDomain: 'exams' }), examCfg.updateSignatureType);
-router.delete('/exam-config/signatures/:id',        authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteSignatureType);
+router.get('/exam-config/grade-templates', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.listGradeTemplates);
+router.get('/exam-config/grade-templates/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.getGradeTemplate);
+router.post('/exam-config/grade-templates', authorize('academics', 'create', { subDomain: 'exams' }), validate(createGradeTemplateSchema), examCfg.createGradeTemplate);
+router.put('/exam-config/grade-templates/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateGradeTemplateSchema), examCfg.updateGradeTemplate);
+router.delete('/exam-config/grade-templates/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteGradeTemplate);
 
-router.get   ('/exam-config/mooc-subjects',         authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.listMoocSubjects);
-router.get   ('/exam-config/mooc-subjects/:id',     authorize('academics', 'read', { subDomain: 'exams' }),   staffOnly, examCfg.getMoocSubject);
-router.post  ('/exam-config/mooc-subjects',         authorize('academics', 'create', { subDomain: 'exams' }), examCfg.createMoocSubject);
-router.put   ('/exam-config/mooc-subjects/:id',     authorize('academics', 'update', { subDomain: 'exams' }), examCfg.updateMoocSubject);
-router.delete('/exam-config/mooc-subjects/:id',     authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteMoocSubject);
+router.get('/exam-config/centre-templates', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.listExamCentreTemplates);
+router.get('/exam-config/centre-templates/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.getExamCentreTemplate);
+router.post('/exam-config/centre-templates', authorize('academics', 'create', { subDomain: 'exams' }), validate(createExamCentreTemplateSchema), examCfg.createExamCentreTemplate);
+router.put('/exam-config/centre-templates/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateExamCentreTemplateSchema), examCfg.updateExamCentreTemplate);
+router.delete('/exam-config/centre-templates/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteExamCentreTemplate);
+
+router.get('/exam-config/question-papers', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.listQuestionPapers);
+router.get('/exam-config/question-papers/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.getQuestionPaper);
+router.post('/exam-config/question-papers', authorize('academics', 'create', { subDomain: 'exams' }), validate(createQuestionPaperSchema), examCfg.createQuestionPaper);
+router.put('/exam-config/question-papers/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateQuestionPaperSchema), examCfg.updateQuestionPaper);
+router.delete('/exam-config/question-papers/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteQuestionPaper);
+
+router.get('/exam-config/signatures', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.listSignatureTypes);
+router.get('/exam-config/signatures/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.getSignatureType);
+router.post('/exam-config/signatures', authorize('academics', 'create', { subDomain: 'exams' }), validate(createSignatureTypeSchema), examCfg.createSignatureType);
+router.put('/exam-config/signatures/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateSignatureTypeSchema), examCfg.updateSignatureType);
+router.delete('/exam-config/signatures/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteSignatureType);
+
+router.get('/exam-config/mooc-subjects', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.listMoocSubjects);
+router.get('/exam-config/mooc-subjects/:id', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examCfg.getMoocSubject);
+router.post('/exam-config/mooc-subjects', authorize('academics', 'create', { subDomain: 'exams' }), validate(createMoocSubjectSchema), examCfg.createMoocSubject);
+router.put('/exam-config/mooc-subjects/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateMoocSubjectSchema), examCfg.updateMoocSubject);
+router.delete('/exam-config/mooc-subjects/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteMoocSubject);
 
 export default router;

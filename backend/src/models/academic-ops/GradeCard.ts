@@ -3,6 +3,7 @@ import { Schema, model, Document } from 'mongoose';
 export interface IGradeCard extends Document {
   collegeId: Schema.Types.ObjectId;
   studentId: Schema.Types.ObjectId; semesterId: Schema.Types.ObjectId; courseId: Schema.Types.ObjectId; internalMarks: number; externalMarks: number; totalMarks: number; grade: string; gradePoints: number; credits: number; result: string;
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<IGradeCard>({
@@ -17,6 +18,7 @@ const schema = new Schema<IGradeCard>({
   gradePoints: { type: Number, required: true },
   credits: { type: Number, required: true },
   result: { type: String, enum: ['pass', 'fail', 'absent'], required: true },
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, semesterId: 1 });

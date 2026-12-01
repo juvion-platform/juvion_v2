@@ -719,3 +719,5 @@ export const classExceptionPreviewQuerySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD'),
   newDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'newDate must be YYYY-MM-DD').optional(),
 });
+
+export * from './exam-config-validation';

@@ -11,6 +11,7 @@ export interface IBacklog extends Document {
   clearedInSemesterId?: Schema.Types.ObjectId;
   clearedGrade?: string;
   clearedAt?: Date;
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<IBacklog>({
@@ -24,6 +25,7 @@ const schema = new Schema<IBacklog>({
   clearedInSemesterId: { type: Schema.Types.ObjectId, ref: 'Semester' },
   clearedGrade: String,
   clearedAt: Date,
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, courseId: 1 }, { unique: true });

@@ -5,6 +5,7 @@ export interface IExamSchedule extends Document {
   semesterId: Schema.Types.ObjectId; courseId: Schema.Types.ObjectId; examType: string; date: Date; startTime: string; endTime: string; venue?: string; status: string;
   seatingPlanId?: Schema.Types.ObjectId;
   invigilationRosterId?: Schema.Types.ObjectId;
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<IExamSchedule>({
@@ -19,6 +20,7 @@ const schema = new Schema<IExamSchedule>({
   status: { type: String, enum: ['scheduled', 'conducted', 'cancelled'], default: 'scheduled' },
   seatingPlanId: { type: Schema.Types.ObjectId, ref: 'SeatingPlan' },
   invigilationRosterId: { type: Schema.Types.ObjectId, ref: 'InvigilationRoster' },
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, semesterId: 1, date: 1 });

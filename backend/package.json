@@ -9,6 +9,8 @@
     "seed": "ts-node -r dotenv/config src/seed.ts",
     "seed:e2e-users": "ts-node -r dotenv/config src/scripts/seed-e2e-users.ts",
     "seed:demo-ai": "ts-node -r dotenv/config src/scripts/seed-demo-ai.ts",
+    "seed:exam-demo": "ts-node -r dotenv/config src/scripts/seed-exam-demo.ts",
+    "migrate:exam-sessions": "ts-node -r dotenv/config src/scripts/migrate-exam-sessions.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

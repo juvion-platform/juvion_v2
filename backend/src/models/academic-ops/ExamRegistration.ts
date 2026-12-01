@@ -6,6 +6,7 @@ export interface IExamRegistration extends Document {
   hallTicketNumber?: string;
   feeClearanceStatus?: string;
   attendanceClearance?: boolean;
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<IExamRegistration>({
@@ -20,6 +21,7 @@ const schema = new Schema<IExamRegistration>({
   hallTicketNumber: { type: String },
   feeClearanceStatus: { type: String, enum: ['pending', 'cleared', 'outstanding'], default: 'pending' },
   attendanceClearance: { type: Boolean, default: false },
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, semesterId: 1 });

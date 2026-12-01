@@ -7,6 +7,7 @@ export interface IExternalMark extends Document {
   validatedBy?: Schema.Types.ObjectId;
   validatedAt?: Date;
   anomalyFlags?: string[];
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<IExternalMark>({
@@ -22,6 +23,7 @@ const schema = new Schema<IExternalMark>({
   validatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   validatedAt: { type: Date },
   anomalyFlags: [{ type: String }],
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, courseId: 1, semesterId: 1, examType: 1 });

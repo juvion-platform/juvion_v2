@@ -14,6 +14,7 @@ export interface ICondonationRequest extends Document {
   reviewedAt?: Date;
   reviewRemarks?: string;
   linkedToEligibility: boolean;
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<ICondonationRequest>({
@@ -30,6 +31,7 @@ const schema = new Schema<ICondonationRequest>({
   reviewedAt: Date,
   reviewRemarks: String,
   linkedToEligibility: { type: Boolean, default: false },
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, semesterId: 1 });
