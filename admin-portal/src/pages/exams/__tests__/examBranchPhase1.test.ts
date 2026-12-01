@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { hasExamBranchAccess } from '../../../lib/examPermissions';
+import { formatDateRange } from '../ExamSessionsPage';
 
 describe('Examination Branch access rules (Phase 1)', () => {
   function makeChecker(perms: string[]) {
@@ -22,5 +23,11 @@ describe('Examination Branch access rules (Phase 1)', () => {
     expect(hasExamBranchAccess(makeChecker(['academics:read']))).toBe(false);
     expect(hasExamBranchAccess(makeChecker(['academics:read', 'academics/attendance:create', 'academics/marks:update']))).toBe(false);
     expect(hasExamBranchAccess(makeChecker(['academics:read', 'academics/course-offerings:create']))).toBe(false);
+  });
+
+  it('formats same-month, same-year, and cross-year session date ranges cleanly', () => {
+    expect(formatDateRange('2027-01-12T00:00:00Z', '2027-01-18T00:00:00Z')).toMatch(/^12–18 Jan 2027$/);
+    expect(formatDateRange('2026-11-10T00:00:00Z', '2026-12-05T00:00:00Z')).toMatch(/Nov\s*–\s*05 Dec 2026$/);
+    expect(formatDateRange('2026-12-26T00:00:00Z', '2027-01-05T00:00:00Z')).toMatch(/2026\s*–\s*05 Jan 2027$/);
   });
 });

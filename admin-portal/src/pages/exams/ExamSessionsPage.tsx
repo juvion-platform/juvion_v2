@@ -111,6 +111,32 @@ function toggleId(arr: string[], id: string): string[] {
   return arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id];
 }
 
+function formatShortDate(d: string | Date | null | undefined, includeYear = true): string {
+  if (!d) return '—';
+  return new Date(d).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  });
+}
+
+export function formatDateRange(start?: string | Date | null, end?: string | Date | null): string {
+  if (!start && !end) return '—';
+  if (!start || !end) return formatShortDate(start || end, true);
+  const s = new Date(start);
+  const e = new Date(end);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return '—';
+  const sameYear = s.getFullYear() === e.getFullYear();
+  const sameMonth = sameYear && s.getMonth() === e.getMonth();
+  if (sameMonth) {
+    return `${String(s.getDate()).padStart(2, '0')}–${formatShortDate(e, true)}`;
+  }
+  if (sameYear) {
+    return `${formatShortDate(s, false)} – ${formatShortDate(e, true)}`;
+  }
+  return `${formatShortDate(s, true)} – ${formatShortDate(e, true)}`;
+}
+
 export default function ExamSessionsPage() {
   const qc = useQueryClient();
   const canCreate = usePermission('academics', 'create', 'exams');
@@ -143,7 +169,15 @@ export default function ExamSessionsPage() {
   });
 
   const { data: yearsData } = useQuery({ queryKey: ['academics', 'years', 'all'], queryFn: () => listAcademicYears(1, 50) });
-  const { data: semsData } = useQuery({ queryKey: ['academics', 'semesters', 'byYear', form.academicYearId], queryFn: () => listSemesters(1, 50, form.academicYearId || undefined) });
+  const { data: semsData } = useQuery({
+    queryKey: ['academics', 'semesters', 'byYear', form.academicYearId],
+    queryFn: () => listSemesters(1, 50, form.academicYearId),
+    enabled: Boolean(form.academicYearId),
+  });
+  const filteredSemesters = (semsData?.items || []).filter((sem: any) => {
+    const semAyId = sem.academicYearId?._id || sem.academicYearId;
+    return !semAyId || String(semAyId) === String(form.academicYearId);
+  });
   const { data: progsData } = useQuery({ queryKey: ['academics', 'programmes', 'all'], queryFn: () => listProgrammes(1, 50) });
   const { data: deptsData } = useQuery({ queryKey: ['academics', 'departments', 'all'], queryFn: () => listDepartments(1, 50) });
   const { data: regsData } = useQuery({ queryKey: ['academics', 'regulations', 'all'], queryFn: () => listRegulations(1, 50) });
@@ -306,21 +340,24 @@ export default function ExamSessionsPage() {
     {
       key: 'name',
       label: 'Session',
+      className: 'min-w-[260px] max-w-[360px]',
       render: (r: any) => (
-        <div>
-          <div className="font-medium text-navy">{r.name}</div>
-          <div className="text-[11px] font-mono text-gray-500">{r.code}</div>
+        <div className="min-w-0">
+          <div className="font-medium text-navy leading-snug">{r.name}</div>
+          <div className="text-[11px] font-mono text-gray-500 mt-0.5">{r.code}</div>
         </div>
       ),
     },
     {
       key: 'examType',
       label: 'Exam Type',
+      className: 'whitespace-nowrap',
       render: (r: any) => <Badge variant="info"><span className="capitalize">{r.examType}</span></Badge>,
     },
     {
       key: 'academicYear',
       label: 'Year · Semester',
+      className: 'whitespace-nowrap',
       render: (r: any) => (
         <div className="text-xs">
           <div className="font-medium text-gray-800">{r.academicYearId?.code || '—'}</div>
@@ -333,10 +370,11 @@ export default function ExamSessionsPage() {
     {
       key: 'regulation',
       label: 'Regulation / Policy',
+      className: 'min-w-[150px]',
       render: (r: any) => (
         <div className="text-xs">
-          <div>{r.regulationId?.code || '—'}</div>
-          <div className="text-gray-500 truncate max-w-[160px]">
+          <div className="font-medium text-gray-800">{r.regulationId?.code || 'All Regs'}</div>
+          <div className="text-gray-500 truncate max-w-[190px]" title={r.examPolicyId ? `${r.examPolicyId.code}${r.examPolicyVersion ? ` v${r.examPolicyVersion}` : ''}` : 'No policy'}>
             {r.examPolicyId ? `${r.examPolicyId.code}${r.examPolicyVersion ? ` v${r.examPolicyVersion}` : ''}` : 'No policy'}
           </div>
         </div>
@@ -345,35 +383,40 @@ export default function ExamSessionsPage() {
     {
       key: 'registrationOpenAt',
       label: 'Registration Window',
+      className: 'whitespace-nowrap',
       render: (r: any) => (
-        <span className="text-xs text-gray-600">
-          {new Date(r.registrationOpenAt).toLocaleDateString('en-IN')} – {new Date(r.registrationCloseAt).toLocaleDateString('en-IN')}
+        <span className="text-xs text-gray-600 tabular-nums">
+          {formatDateRange(r.registrationOpenAt, r.registrationCloseAt)}
         </span>
       ),
     },
     {
       key: 'examStartDate',
       label: 'Exam Period',
+      className: 'whitespace-nowrap',
       render: (r: any) => (
-        <span className="text-xs text-gray-600">
-          {new Date(r.examStartDate).toLocaleDateString('en-IN')} – {new Date(r.examEndDate).toLocaleDateString('en-IN')}
+        <span className="text-xs text-gray-600 tabular-nums">
+          {formatDateRange(r.examStartDate, r.examEndDate)}
         </span>
       ),
     },
     {
       key: 'status',
       label: 'Status',
+      className: 'whitespace-nowrap',
       render: (r: any) => <Badge variant={STATUS_BADGE[r.status]}>{r.status.replace('_', ' ')}</Badge>,
     },
     {
       key: 'registrationCount',
-      label: 'Registered',
+      label: 'Reg.',
+      className: 'whitespace-nowrap text-right',
       render: (r: any) => <span className="font-mono text-xs text-navy font-medium">{r.registrationCount ?? 0}</span>,
     },
     {
       key: 'actions',
       label: '',
       sortable: false,
+      className: 'whitespace-nowrap',
       render: (r: any) => (
         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
           <button
@@ -503,7 +546,11 @@ export default function ExamSessionsPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
               <label className={lbl}>Examination Type *</label>
-              <select value={form.examType} onChange={(e) => setForm({ ...form, examType: e.target.value })} className={inp}>
+              <select
+                value={form.examType}
+                onChange={(e) => setForm({ ...form, examType: e.target.value, examPolicyId: '' })}
+                className={inp}
+              >
                 {EXAM_TYPES.map((t) => <option key={t} value={t} className="capitalize">{t}</option>)}
               </select>
             </div>
@@ -516,7 +563,11 @@ export default function ExamSessionsPage() {
             </div>
             <div>
               <label className={lbl}>Regulation</label>
-              <select value={form.regulationId} onChange={(e) => setForm({ ...form, regulationId: e.target.value })} className={inp}>
+              <select
+                value={form.regulationId}
+                onChange={(e) => setForm({ ...form, regulationId: e.target.value, examPolicyId: '' })}
+                className={inp}
+              >
                 <option value="">All / Optional Regulation</option>
                 {(regsData?.items || []).map((r: any) => <option key={r._id} value={r._id}>{r.code} — {r.name}</option>)}
               </select>
@@ -524,18 +575,38 @@ export default function ExamSessionsPage() {
           </div>
 
           <div>
-            <label className={lbl}>Examination Policy (optional on draft, recommended before opening)</label>
+            <label className={lbl}>Examination Policy (optional on draft, filtered to compatible policies)</label>
             <EntityPicker
-              queryKey={['exam-policy-picker']}
-              fetcher={(s) => listExamPolicies({ page: 1, limit: 25, search: s })}
+              queryKey={[
+                'exam-policy-picker',
+                form.examType,
+                form.regulationId,
+                form.programmeIds.join(','),
+                form.departmentIds.join(','),
+              ]}
+              fetcher={(s) =>
+                listExamPolicies({
+                  page: 1,
+                  limit: 25,
+                  search: s,
+                  excludeRetired: true,
+                  compatibleExamType: form.examType,
+                  compatibleRegulationId: form.regulationId || undefined,
+                  compatibleProgrammeIds: form.programmeIds.length ? form.programmeIds.join(',') : undefined,
+                  compatibleDepartmentIds: form.departmentIds.length ? form.departmentIds.join(',') : undefined,
+                })
+              }
               value={form.examPolicyId}
               onChange={(id) => setForm({ ...form, examPolicyId: id })}
               getId={(p: any) => p._id}
               getLabel={(p: any) => `${p.code} — ${p.name}`}
-              getHint={(p: any) => `Status: ${p.status} · Latest v${p.latestVersion}`}
+              getHint={(p: any) => `${p.examType} · ${p.regulationId?.code || 'All Regs'} · ${p.programmeId?.code || 'All Progs'} · v${p.latestVersion}`}
               fallbackLabel={editingRow?.examPolicyId?.name || editingRow?.examPolicyId?.code}
-              placeholder="Search and pick Examination Policy…"
+              placeholder="Search compatible Examination Policy…"
             />
+            <p className="text-[11px] text-gray-500 mt-1">
+              Filtered by exam type (<span className="capitalize">{form.examType}</span>), selected regulation, programmes, and departments.
+            </p>
           </div>
 
           {/* Semesters, Programmes, Departments multi-select checkboxes */}
@@ -543,17 +614,22 @@ export default function ExamSessionsPage() {
             <div className="border rounded-lg p-3">
               <div className={lbl}>Applicable Semesters</div>
               <div className="space-y-1 max-h-28 overflow-y-auto text-xs">
-                {(semsData?.items || []).map((sem: any) => (
-                  <label key={sem._id} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.semesterIds.includes(sem._id)}
-                      onChange={() => setForm({ ...form, semesterIds: toggleId(form.semesterIds, sem._id) })}
-                    />
-                    <span>Sem {sem.number} ({sem.year})</span>
-                  </label>
-                ))}
-                {(semsData?.items || []).length === 0 && <span className="text-gray-400">Select an Academic Year</span>}
+                {!form.academicYearId ? (
+                  <span className="text-gray-400">Select an Academic Year first</span>
+                ) : filteredSemesters.length === 0 ? (
+                  <span className="text-gray-400">No semesters found for selected year</span>
+                ) : (
+                  filteredSemesters.map((sem: any) => (
+                    <label key={sem._id} className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.semesterIds.includes(sem._id)}
+                        onChange={() => setForm({ ...form, semesterIds: toggleId(form.semesterIds, sem._id) })}
+                      />
+                      <span>Sem {sem.number} ({sem.year})</span>
+                    </label>
+                  ))
+                )}
               </div>
             </div>
             <div className="border rounded-lg p-3">
@@ -564,7 +640,7 @@ export default function ExamSessionsPage() {
                     <input
                       type="checkbox"
                       checked={form.programmeIds.includes(p._id)}
-                      onChange={() => setForm({ ...form, programmeIds: toggleId(form.programmeIds, p._id) })}
+                      onChange={() => setForm({ ...form, programmeIds: toggleId(form.programmeIds, p._id), examPolicyId: '' })}
                     />
                     <span>{p.code} — {p.name}</span>
                   </label>
@@ -579,7 +655,7 @@ export default function ExamSessionsPage() {
                     <input
                       type="checkbox"
                       checked={form.departmentIds.includes(d._id)}
-                      onChange={() => setForm({ ...form, departmentIds: toggleId(form.departmentIds, d._id) })}
+                      onChange={() => setForm({ ...form, departmentIds: toggleId(form.departmentIds, d._id), examPolicyId: '' })}
                     />
                     <span>{d.code} — {d.name}</span>
                   </label>

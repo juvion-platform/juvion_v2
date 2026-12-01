@@ -3,6 +3,7 @@ import type { AuthScope } from '../../shared/rbac/types';
 import { Semester } from '../../models/academic-structure/Semester';
 import { Branch } from '../../models/academic-structure/Branch';
 import { Course } from '../../models/academic-ops/Course';
+import { CourseOffering } from '../../models/academic-ops/CourseOffering';
 import { Regulation } from '../../models/academic-structure/Regulation';
 import { Student } from '../../models/people/Student';
 import { ExamSession } from '../../models/academic-ops/ExamSession';
@@ -38,15 +39,24 @@ function emptyDashboard(scopedDepartmentIds: string[] | null) {
     filtersApplied: { scopedDepartmentIds },
     summary: {
       activeExamSessions: 0,
+      totalSessions: 0,
       upcomingExams: 0,
+      registeredStudents: 0,
       totalRegistrations: 0,
+      activeRegistrations: 0,
       eligibleStudents: 0,
       ineligibleStudents: 0,
+      eligibleRegistrations: 0,
+      ineligibleRegistrations: 0,
       pendingEligibilityVerification: 0,
       feeClearedRegistrations: 0,
       feeClearanceRate: null as number | null,
       hallTicketsGenerated: 0,
       hallTicketsIssued: 0,
+      hallTicketDenominator: 0,
+      expectedMarksCount: 0,
+      enteredMarksCount: 0,
+      validatedMarksCount: 0,
       pendingMarksEntry: 0,
       pendingMarksVerification: 0,
       pendingResultApproval: 0,
@@ -218,20 +228,15 @@ export async function getExamDashboard(
 
   const [
     activeExamSessions,
+    totalSessions,
     allMatchingSessions,
     upcomingExamsCount,
     totalSchedulesCount,
     upcomingSchedules,
-    totalRegistrations,
-    approvedRegistrations,
-    eligibleStudents,
-    ineligibleStudents,
-    feeClearedRegistrations,
-    pendingRegCondonation,
+    regRows,
     hallTicketsGenerated,
     hallTicketsIssued,
-    enteredMarksCount,
-    validatedMarksCount,
+    enteredMarkRows,
     pendingResultApproval,
     publishedResults,
     totalResults,
@@ -250,6 +255,7 @@ export async function getExamDashboard(
       ...sessionQuery,
       status: { $in: ['registration_open', 'registration_closed', 'active'] },
     }),
+    ExamSession.countDocuments(sessionQuery),
     ExamSession.find(sessionQuery)
       .sort({ examStartDate: -1, createdAt: -1 })
       .limit(10)
@@ -265,19 +271,14 @@ export async function getExamDashboard(
       .populate('courseId', 'code name')
       .populate('semesterId', 'number year')
       .lean(),
-    ExamRegistration.countDocuments(regFilter),
-    ExamRegistration.countDocuments({ ...regFilter, status: { $in: ['approved', 'appeared'] } }),
-    ExamRegistration.countDocuments({ ...regFilter, isEligible: true, status: { $ne: 'rejected' } }),
-    ExamRegistration.countDocuments({ ...regFilter, isEligible: false }),
-    ExamRegistration.countDocuments({ ...regFilter, feeClearanceStatus: 'cleared' }),
-    ExamRegistration.countDocuments({
-      ...regFilter,
-      $or: [{ attendanceClearance: false }, { feeClearanceStatus: 'pending' }],
-    }),
+    ExamRegistration.find(regFilter)
+      .select('studentId courseOfferingId semesterId examType isEligible status feeClearanceStatus attendanceClearance')
+      .lean(),
     HallTicket.countDocuments(htFilter),
     HallTicket.countDocuments({ ...htFilter, status: 'issued' }),
-    ExternalMark.countDocuments(markFilter),
-    ExternalMark.countDocuments({ ...markFilter, validatedAt: { $ne: null } }),
+    ExternalMark.find(markFilter)
+      .select('studentId courseId semesterId examType validatedAt')
+      .lean(),
     SemesterResult.countDocuments({ ...resultFilter, status: { $in: ['computed', 'board_review'] } }),
     SemesterResult.countDocuments({ ...resultFilter, status: 'published' }),
     SemesterResult.countDocuments(resultFilter),
@@ -301,29 +302,93 @@ export async function getExamDashboard(
     ]),
   ]);
 
+  const totalRegistrations = regRows.length;
+  const activeRegRows = regRows.filter((r) => r.status !== 'rejected');
+  const activeRegistrations = activeRegRows.length;
+  const approvedRegistrations = regRows.filter((r) => r.status === 'approved' || r.status === 'appeared').length;
+
+  const registeredStudentSet = new Set(activeRegRows.map((r) => String(r.studentId)));
+  const eligibleRegRows = activeRegRows.filter((r) => r.isEligible);
+  const ineligibleRegRows = regRows.filter((r) => !r.isEligible);
+
+  const ineligibleStudentSet = new Set(ineligibleRegRows.map((r) => String(r.studentId)));
+  const eligibleStudentSet = new Set(
+    eligibleRegRows.map((r) => String(r.studentId)).filter((sid) => !ineligibleStudentSet.has(sid)),
+  );
+
+  const eligibleRegistrations = eligibleRegRows.length;
+  const ineligibleRegistrations = ineligibleRegRows.length;
+  const registeredStudents = registeredStudentSet.size;
+  const eligibleStudents = eligibleStudentSet.size;
+  const ineligibleStudents = ineligibleStudentSet.size;
+
+  const feeClearedRegistrations = activeRegRows.filter((r) => r.feeClearanceStatus === 'cleared').length;
+  const pendingRegCondonation = activeRegRows.filter(
+    (r) => r.attendanceClearance === false || r.feeClearanceStatus === 'pending',
+  ).length;
+
+  const eligibleHallTicketKeys = new Set(eligibleRegRows.map((r) => `${String(r.studentId)}|${String(r.semesterId)}`));
+  const hallTicketDenominator = Math.max(eligibleHallTicketKeys.size, hallTicketsGenerated);
+
+  const eligibleOfferingIds = Array.from(new Set(eligibleRegRows.map((r) => String(r.courseOfferingId)).filter(Boolean)));
+  const offerings = eligibleOfferingIds.length
+    ? await CourseOffering.find({ _id: { $in: eligibleOfferingIds }, collegeId: collegeOid })
+        .select('_id courseId')
+        .lean()
+    : [];
+  const offeringCourseMap = new Map<string, string>(offerings.map((o) => [String(o._id), String(o.courseId)]));
+  const allowedCourseSet = courseIdList ? new Set(courseIdList.map((c) => String(c))) : null;
+
+  const enteredKeySet = new Set(
+    enteredMarkRows.map((m) => `${String(m.studentId)}|${String(m.courseId)}|${String(m.semesterId)}|${m.examType}`),
+  );
+  let expectedMarksCount = 0;
+  let pendingMarksEntry = 0;
+  for (const reg of eligibleRegRows) {
+    const courseIdStr = offeringCourseMap.get(String(reg.courseOfferingId));
+    if (allowedCourseSet && (!courseIdStr || !allowedCourseSet.has(courseIdStr))) {
+      continue;
+    }
+    expectedMarksCount += 1;
+    if (!courseIdStr) {
+      pendingMarksEntry += 1;
+      continue;
+    }
+    const key = `${String(reg.studentId)}|${courseIdStr}|${String(reg.semesterId)}|${reg.examType}`;
+    if (!enteredKeySet.has(key)) {
+      pendingMarksEntry += 1;
+    }
+  }
+
+  const enteredMarksCount = enteredMarkRows.length;
+  const validatedMarksCount = enteredMarkRows.filter((m) => Boolean(m.validatedAt)).length;
+  const pendingMarksVerification = Math.max(0, enteredMarksCount - validatedMarksCount);
+
   const condonationPending = await CondonationRequest.countDocuments({
     ...condonationFilter,
     status: { $in: ['submitted', 'under_review'] },
   });
 
-  // Per-session live metrics for overview table
+  // Per-session live metrics for overview table (respecting student / course scope when narrowed)
   const sessionIds = allMatchingSessions.map((s) => s._id);
+  const sessStudentClause = studentIdList !== null ? { studentId: { $in: studentIdList } } : {};
+  const sessCourseClause = courseIdList !== null ? { courseId: { $in: courseIdList } } : {};
   const [sessRegAgg, sessHtAgg, sessSchedAgg, sessPubAgg] = sessionIds.length
     ? await Promise.all([
         ExamRegistration.aggregate([
-          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds } } },
+          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds }, ...sessStudentClause } },
           { $group: { _id: '$examSessionId', count: { $sum: 1 } } },
         ]),
         HallTicket.aggregate([
-          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds }, status: 'issued' } },
+          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds }, status: 'issued', ...sessStudentClause } },
           { $group: { _id: '$examSessionId', count: { $sum: 1 } } },
         ]),
         ExamSchedule.aggregate([
-          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds } } },
+          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds }, ...sessCourseClause } },
           { $group: { _id: '$examSessionId', count: { $sum: 1 } } },
         ]),
         SemesterResult.aggregate([
-          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds }, status: 'published' } },
+          { $match: { collegeId: collegeOid, examSessionId: { $in: sessionIds }, status: 'published', ...sessStudentClause } },
           { $group: { _id: '$examSessionId', count: { $sum: 1 } } },
         ]),
       ])
@@ -357,9 +422,7 @@ export async function getExamDashboard(
     };
   });
 
-  const pendingMarksEntry = Math.max(0, totalRegistrations - enteredMarksCount);
-  const pendingMarksVerification = Math.max(0, enteredMarksCount - validatedMarksCount);
-  const feeClearanceRate = totalRegistrations > 0 ? Math.round((feeClearedRegistrations / totalRegistrations) * 100) : null;
+  const feeClearanceRate = activeRegistrations > 0 ? Math.round((feeClearedRegistrations / activeRegistrations) * 100) : null;
 
   const pct = (completed: number, total: number) => (total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0);
 
@@ -367,32 +430,32 @@ export async function getExamDashboard(
     {
       key: 'registration',
       label: 'Registration',
-      status: stageStatus(approvedRegistrations, totalRegistrations),
+      status: stageStatus(approvedRegistrations, activeRegistrations),
       available: true,
       completed: approvedRegistrations,
-      total: totalRegistrations,
-      percent: pct(approvedRegistrations, totalRegistrations),
-      detail: `${approvedRegistrations} approved/appeared of ${totalRegistrations} registrations`,
+      total: activeRegistrations,
+      percent: pct(approvedRegistrations, activeRegistrations),
+      detail: `${approvedRegistrations} approved/appeared of ${activeRegistrations} active records (${registeredStudents} unique students)`,
     },
     {
       key: 'eligibility',
       label: 'Eligibility Verification',
-      status: stageStatus(eligibleStudents, totalRegistrations),
+      status: stageStatus(eligibleRegistrations, totalRegistrations),
       available: true,
-      completed: eligibleStudents,
+      completed: eligibleRegistrations,
       total: totalRegistrations,
-      percent: pct(eligibleStudents, totalRegistrations),
-      detail: `${eligibleStudents} eligible (${ineligibleStudents} ineligible, ${pendingRegCondonation + condonationPending} pending checks)`,
+      percent: pct(eligibleRegistrations, totalRegistrations),
+      detail: `${eligibleStudents} eligible / ${ineligibleStudents} ineligible students (${pendingRegCondonation + condonationPending} pending checks)`,
     },
     {
       key: 'fee_clearance',
       label: 'Exam Fee Clearance',
-      status: stageStatus(feeClearedRegistrations, totalRegistrations),
+      status: stageStatus(feeClearedRegistrations, activeRegistrations),
       available: true,
       completed: feeClearedRegistrations,
-      total: totalRegistrations,
-      percent: pct(feeClearedRegistrations, totalRegistrations),
-      detail: `${feeClearedRegistrations} cleared of ${totalRegistrations} registrations`,
+      total: activeRegistrations,
+      percent: pct(feeClearedRegistrations, activeRegistrations),
+      detail: `${feeClearedRegistrations} cleared of ${activeRegistrations} active registration records`,
     },
     {
       key: 'timetable',
@@ -407,22 +470,22 @@ export async function getExamDashboard(
     {
       key: 'hall_tickets',
       label: 'Hall Tickets',
-      status: stageStatus(hallTicketsIssued, eligibleStudents),
+      status: stageStatus(hallTicketsIssued, hallTicketDenominator),
       available: true,
       completed: hallTicketsIssued,
-      total: eligibleStudents,
-      percent: pct(hallTicketsIssued, eligibleStudents),
-      detail: `${hallTicketsIssued} issued of ${eligibleStudents} eligible registrations`,
+      total: hallTicketDenominator,
+      percent: pct(hallTicketsIssued, hallTicketDenominator),
+      detail: `${hallTicketsIssued} issued (${hallTicketsGenerated} generated) of ${hallTicketDenominator} eligible student-semesters`,
     },
     {
       key: 'evaluation',
       label: 'Marks & Evaluation',
-      status: stageStatus(validatedMarksCount, enteredMarksCount),
+      status: stageStatus(validatedMarksCount, Math.max(enteredMarksCount, expectedMarksCount)),
       available: true,
       completed: validatedMarksCount,
-      total: enteredMarksCount,
-      percent: pct(validatedMarksCount, enteredMarksCount),
-      detail: `${validatedMarksCount} validated of ${enteredMarksCount} external mark entries`,
+      total: Math.max(enteredMarksCount, expectedMarksCount),
+      percent: pct(validatedMarksCount, Math.max(enteredMarksCount, expectedMarksCount)),
+      detail: `${validatedMarksCount} verified of ${enteredMarksCount} entered marks (${pendingMarksEntry} awaiting entry)`,
     },
     {
       key: 'results_processing',
@@ -552,15 +615,24 @@ export async function getExamDashboard(
     filtersApplied: { ...filters, scopedDepartmentIds: effectiveDeptIds },
     summary: {
       activeExamSessions,
+      totalSessions,
       upcomingExams: upcomingExamsCount,
+      registeredStudents,
       totalRegistrations,
+      activeRegistrations,
       eligibleStudents,
       ineligibleStudents,
+      eligibleRegistrations,
+      ineligibleRegistrations,
       pendingEligibilityVerification: pendingRegCondonation + condonationPending,
       feeClearedRegistrations,
       feeClearanceRate,
       hallTicketsGenerated,
       hallTicketsIssued,
+      hallTicketDenominator,
+      expectedMarksCount,
+      enteredMarksCount,
+      validatedMarksCount,
       pendingMarksEntry,
       pendingMarksVerification,
       pendingResultApproval,

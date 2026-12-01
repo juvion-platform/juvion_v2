@@ -26,6 +26,7 @@ import { Programme } from '../../models/academic-structure/Programme';
 import { Department } from '../../models/academic-structure/Department';
 import { Regulation } from '../../models/academic-structure/Regulation';
 import { assertCollegeRef, assertCollegeRefs, escapeRegex } from './exam-refs';
+import { checkPolicySessionCompatibility } from './exam-policy-service';
 
 function deptStrings(scope?: AuthScope): string[] {
   return scope?.departmentId ? [String(scope.departmentId)] : [];
@@ -79,14 +80,55 @@ async function validateSessionReferences(collegeId: string, data: Partial<IExamS
     assertCollegeRef(ExamPolicy, collegeId, data.examPolicyId, 'examPolicyId'),
   ]);
 
-  if (data.examPolicyId && data.examPolicyVersion) {
-    const verExists = await ExamPolicyVersion.exists({
-      collegeId,
-      policyId: data.examPolicyId,
-      version: data.examPolicyVersion,
+  if (data.academicYearId && Array.isArray(data.semesterIds) && data.semesterIds.length > 0) {
+    const sems = await Semester.find({ _id: { $in: data.semesterIds }, collegeId })
+      .select('academicYearId number')
+      .lean();
+    const mismatch = sems.find((s) => String(s.academicYearId) !== String(data.academicYearId));
+    if (mismatch) {
+      throw new AppError(400, `Semester ${mismatch.number} does not belong to the selected academic year`);
+    }
+  }
+
+  if (data.examPolicyId) {
+    const policy = await ExamPolicy.findOne({ _id: data.examPolicyId, collegeId })
+      .select('status examType regulationId programmeId departmentId activeVersionId')
+      .lean();
+    if (!policy) {
+      throw new AppError(400, 'Referenced exam policy does not exist');
+    }
+
+    let versionDoc: any = null;
+    if (data.examPolicyVersion) {
+      versionDoc = await ExamPolicyVersion.findOne({
+        collegeId,
+        policyId: data.examPolicyId,
+        version: data.examPolicyVersion,
+      })
+        .select('allowSupplementary allowImprovement version')
+        .lean();
+      if (!versionDoc) {
+        throw new AppError(400, `Exam policy version v${data.examPolicyVersion} does not exist for selected policy`);
+      }
+    } else if (policy.activeVersionId) {
+      versionDoc = await ExamPolicyVersion.findOne({ _id: policy.activeVersionId, collegeId })
+        .select('allowSupplementary allowImprovement version')
+        .lean();
+    } else {
+      versionDoc = await ExamPolicyVersion.findOne({ collegeId, policyId: data.examPolicyId })
+        .sort({ version: -1 })
+        .select('allowSupplementary allowImprovement version')
+        .lean();
+    }
+
+    const incompatMsg = checkPolicySessionCompatibility(policy, versionDoc, {
+      examType: data.examType,
+      regulationId: data.regulationId,
+      programmeIds: data.programmeIds as any[],
+      departmentIds: data.departmentIds as any[],
     });
-    if (!verExists) {
-      throw new AppError(400, `Exam policy version v${data.examPolicyVersion} does not exist for selected policy`);
+    if (incompatMsg) {
+      throw new AppError(400, incompatMsg);
     }
   }
 }
@@ -307,7 +349,16 @@ export async function updateExamSession(
     throw new AppError(400, 'Registration cannot close after examinations end');
   }
 
-  await validateSessionReferences(collegeId, data);
+  await validateSessionReferences(collegeId, {
+    examType: data.examType ?? existing.examType,
+    academicYearId: data.academicYearId ?? existing.academicYearId,
+    semesterIds: data.semesterIds ?? existing.semesterIds,
+    programmeIds: data.programmeIds ?? existing.programmeIds,
+    departmentIds: data.departmentIds ?? existing.departmentIds,
+    regulationId: data.regulationId !== undefined ? data.regulationId : existing.regulationId,
+    examPolicyId: data.examPolicyId !== undefined ? data.examPolicyId : existing.examPolicyId,
+    examPolicyVersion: data.examPolicyVersion !== undefined ? data.examPolicyVersion : existing.examPolicyVersion,
+  });
 
   try {
     const updated = await ExamSession.findOneAndUpdate(

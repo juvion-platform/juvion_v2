@@ -38,14 +38,19 @@ test.describe('Examination Branch — Phase 1 UI & RBAC', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('button', { name: 'Cancel' }).click();
 
-    // 4. Configuration (structured forms, no raw JSON editor)
+    // 4. Configuration (structured forms, singular modal title, Grade Bands column headings, no raw JSON)
     await page.getByRole('link', { name: 'Configuration' }).click();
     await expect(page).toHaveURL(/\/exams\/configuration/);
     await expect(page.getByRole('heading', { name: /^exam configuration$/i })).toBeVisible();
     await page.getByText('Grade Templates', { exact: true }).click();
     await expect(page).toHaveURL(/\/exams\/configuration\/grade-templates/);
     await page.getByRole('button', { name: /^new$/i }).click();
+    await expect(page.getByRole('heading', { name: /^New Grade Template$/ })).toBeVisible();
     await expect(page.getByText('Grade Bands', { exact: true })).toBeVisible();
+    await expect(page.getByText('Grade', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Minimum Marks/)).toBeVisible();
+    await expect(page.getByText('Grade Points', { exact: true })).toBeVisible();
+    await expect(page.getByText('Description', { exact: true }).first()).toBeVisible();
     await expect(page.getByText(/phase a — json editor/i)).toHaveCount(0);
   });
 });

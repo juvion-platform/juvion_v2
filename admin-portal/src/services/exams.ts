@@ -25,15 +25,24 @@ export interface ExamDashboardResponse {
   filtersApplied: ExamDashboardFilters & { scopedDepartmentIds?: string[] | null };
   summary: {
     activeExamSessions: number;
+    totalSessions?: number;
     upcomingExams: number;
+    registeredStudents?: number;
     totalRegistrations: number;
+    activeRegistrations?: number;
     eligibleStudents: number;
     ineligibleStudents: number;
+    eligibleRegistrations?: number;
+    ineligibleRegistrations?: number;
     pendingEligibilityVerification: number;
     feeClearedRegistrations: number;
     feeClearanceRate: number | null;
     hallTicketsGenerated: number;
     hallTicketsIssued: number;
+    hallTicketDenominator?: number;
+    expectedMarksCount?: number;
+    enteredMarksCount?: number;
+    validatedMarksCount?: number;
     pendingMarksEntry: number;
     pendingMarksVerification: number;
     pendingResultApproval: number;
@@ -135,6 +144,11 @@ export const listExamPolicies = (params: {
   programmeId?: string;
   examType?: string;
   status?: string;
+  excludeRetired?: boolean;
+  compatibleExamType?: string;
+  compatibleRegulationId?: string;
+  compatibleProgrammeIds?: string;
+  compatibleDepartmentIds?: string;
 } = {}) => {
   const cleaned = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== ''),

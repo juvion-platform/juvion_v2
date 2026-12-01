@@ -102,6 +102,105 @@ const VERSION_STATUS_BADGE: Record<string, string> = {
   superseded: 'default',
 };
 
+function versionToFormState(ver: any) {
+  return {
+    effectiveFrom: ver.effectiveFrom ? String(ver.effectiveFrom).slice(0, 10) : '',
+    effectiveTo: ver.effectiveTo ? String(ver.effectiveTo).slice(0, 10) : '',
+    summary: ver.summary || '',
+    gradeTemplateId: ver.gradeTemplateId || '',
+    fractionalMarksRule: ver.fractionalMarksRule || 'nearest',
+    roundingPrecision: ver.roundingPrecision ?? 2,
+    maxMarks: ver.maxMarks ?? 100,
+    internalWeightage: ver.internalWeightage ?? 30,
+    externalWeightage: ver.externalWeightage ?? 70,
+    practicalWeightage: ver.practicalWeightage ?? 0,
+    internalMinPercent: ver.internalMinPercent ?? 0,
+    externalMinPercent: ver.externalMinPercent ?? 35,
+    overallMinPercent: ver.overallMinPercent ?? 40,
+    attendanceThreshold: ver.attendanceThreshold ?? 75,
+    condonationThreshold: ver.condonationThreshold ?? 65,
+    feeClearanceRequired: ver.feeClearanceRequired ?? true,
+    academicEligibilityRequired: ver.academicEligibilityRequired ?? true,
+    missingDataPolicy: ver.missingDataPolicy || 'pending_verification',
+    allowApprovedExceptions: ver.allowApprovedExceptions ?? true,
+    allowSupplementary: ver.allowSupplementary ?? true,
+    allowImprovement: ver.allowImprovement ?? true,
+    maxAttempts: ver.maxAttempts ?? 5,
+    attemptSelection: ver.attemptSelection || 'best',
+    failedCreditTreatment: ver.failedCreditTreatment || 'include_zero_gp',
+    excludeAuditCredits: ver.excludeAuditCredits ?? true,
+    graceMarksEnabled: ver.graceMarksEnabled ?? false,
+    maxGraceMarks: ver.maxGraceMarks ?? 0,
+    moderationEnabled: ver.moderationEnabled ?? false,
+    maxModerationPercent: ver.maxModerationPercent ?? 0,
+    promotionMinCreditsPercent: ver.promotionMinCreditsPercent ?? 50,
+    maxBacklogsForPromotion: ver.maxBacklogsForPromotion ?? 4,
+    detentionEnabled: ver.detentionEnabled ?? true,
+    feeConfig: {
+      feeCategoryCode: ver.feeConfig?.feeCategoryCode || '',
+      feeStructureRef: ver.feeConfig?.feeStructureRef || '',
+      regularFeeAmount: ver.feeConfig?.regularFeeAmount ?? 1500,
+      supplementaryFeePerCourse: ver.feeConfig?.supplementaryFeePerCourse ?? 500,
+      improvementFeePerCourse: ver.feeConfig?.improvementFeePerCourse ?? 750,
+      lateFeeAmount: ver.feeConfig?.lateFeeAmount ?? 300,
+      waiverSupported: ver.feeConfig?.waiverSupported ?? true,
+    },
+    approvalHierarchyText: (ver.approvalHierarchy || DEMO_PRESET_RULES.approvalHierarchy).join(' → '),
+  };
+}
+
+function buildVersionPayload(form: any): Record<string, unknown> {
+  const hierarchy = String(form.approvalHierarchyText || '')
+    .split(/→|->|,/)
+    .map((s: string) => s.trim())
+    .filter(Boolean);
+
+  return {
+    effectiveFrom: form.effectiveFrom || undefined,
+    effectiveTo: form.effectiveTo || undefined,
+    summary: form.summary || '',
+    gradeTemplateId: form.gradeTemplateId || undefined,
+    fractionalMarksRule: form.fractionalMarksRule,
+    roundingPrecision: Number(form.roundingPrecision),
+    maxMarks: Number(form.maxMarks),
+    internalWeightage: Number(form.internalWeightage),
+    externalWeightage: Number(form.externalWeightage),
+    practicalWeightage: Number(form.practicalWeightage),
+    internalMinPercent: Number(form.internalMinPercent),
+    externalMinPercent: Number(form.externalMinPercent),
+    overallMinPercent: Number(form.overallMinPercent),
+    attendanceThreshold: Number(form.attendanceThreshold),
+    condonationThreshold: Number(form.condonationThreshold),
+    feeClearanceRequired: Boolean(form.feeClearanceRequired),
+    academicEligibilityRequired: Boolean(form.academicEligibilityRequired),
+    missingDataPolicy: form.missingDataPolicy,
+    allowApprovedExceptions: Boolean(form.allowApprovedExceptions),
+    allowSupplementary: Boolean(form.allowSupplementary),
+    allowImprovement: Boolean(form.allowImprovement),
+    maxAttempts: Number(form.maxAttempts),
+    attemptSelection: form.attemptSelection,
+    failedCreditTreatment: form.failedCreditTreatment,
+    excludeAuditCredits: Boolean(form.excludeAuditCredits),
+    graceMarksEnabled: Boolean(form.graceMarksEnabled),
+    maxGraceMarks: form.graceMarksEnabled ? Number(form.maxGraceMarks) : 0,
+    moderationEnabled: Boolean(form.moderationEnabled),
+    maxModerationPercent: form.moderationEnabled ? Number(form.maxModerationPercent) : 0,
+    promotionMinCreditsPercent: Number(form.promotionMinCreditsPercent),
+    maxBacklogsForPromotion: Number(form.maxBacklogsForPromotion),
+    detentionEnabled: Boolean(form.detentionEnabled),
+    feeConfig: {
+      feeCategoryCode: form.feeConfig?.feeCategoryCode || '',
+      feeStructureRef: form.feeConfig?.feeStructureRef || '',
+      regularFeeAmount: Number(form.feeConfig?.regularFeeAmount ?? 0),
+      supplementaryFeePerCourse: Number(form.feeConfig?.supplementaryFeePerCourse ?? 0),
+      improvementFeePerCourse: Number(form.feeConfig?.improvementFeePerCourse ?? 0),
+      lateFeeAmount: Number(form.feeConfig?.lateFeeAmount ?? 0),
+      waiverSupported: Boolean(form.feeConfig?.waiverSupported ?? true),
+    },
+    approvalHierarchy: hierarchy.length > 0 ? hierarchy : ['board_review', 'principal_approval', 'published'],
+  };
+}
+
 export default function ExamPoliciesPage() {
   const qc = useQueryClient();
   const canCreate = usePermission('academics', 'create', 'exams');
@@ -172,50 +271,7 @@ export default function ExamPoliciesPage() {
   // Synchronize editable form state when switching versions/policies
   function selectVersionForEditor(ver: any) {
     setSelectedVersionId(ver._id);
-    setVForm({
-      effectiveFrom: ver.effectiveFrom ? String(ver.effectiveFrom).slice(0, 10) : '',
-      effectiveTo: ver.effectiveTo ? String(ver.effectiveTo).slice(0, 10) : '',
-      summary: ver.summary || '',
-      gradeTemplateId: ver.gradeTemplateId || '',
-      fractionalMarksRule: ver.fractionalMarksRule || 'nearest',
-      roundingPrecision: ver.roundingPrecision ?? 2,
-      maxMarks: ver.maxMarks ?? 100,
-      internalWeightage: ver.internalWeightage ?? 30,
-      externalWeightage: ver.externalWeightage ?? 70,
-      practicalWeightage: ver.practicalWeightage ?? 0,
-      internalMinPercent: ver.internalMinPercent ?? 0,
-      externalMinPercent: ver.externalMinPercent ?? 35,
-      overallMinPercent: ver.overallMinPercent ?? 40,
-      attendanceThreshold: ver.attendanceThreshold ?? 75,
-      condonationThreshold: ver.condonationThreshold ?? 65,
-      feeClearanceRequired: ver.feeClearanceRequired ?? true,
-      academicEligibilityRequired: ver.academicEligibilityRequired ?? true,
-      missingDataPolicy: ver.missingDataPolicy || 'pending_verification',
-      allowApprovedExceptions: ver.allowApprovedExceptions ?? true,
-      allowSupplementary: ver.allowSupplementary ?? true,
-      allowImprovement: ver.allowImprovement ?? true,
-      maxAttempts: ver.maxAttempts ?? 5,
-      attemptSelection: ver.attemptSelection || 'best',
-      failedCreditTreatment: ver.failedCreditTreatment || 'include_zero_gp',
-      excludeAuditCredits: ver.excludeAuditCredits ?? true,
-      graceMarksEnabled: ver.graceMarksEnabled ?? false,
-      maxGraceMarks: ver.maxGraceMarks ?? 0,
-      moderationEnabled: ver.moderationEnabled ?? false,
-      maxModerationPercent: ver.maxModerationPercent ?? 0,
-      promotionMinCreditsPercent: ver.promotionMinCreditsPercent ?? 50,
-      maxBacklogsForPromotion: ver.maxBacklogsForPromotion ?? 4,
-      detentionEnabled: ver.detentionEnabled ?? true,
-      feeConfig: {
-        feeCategoryCode: ver.feeConfig?.feeCategoryCode || '',
-        feeStructureRef: ver.feeConfig?.feeStructureRef || '',
-        regularFeeAmount: ver.feeConfig?.regularFeeAmount ?? 1500,
-        supplementaryFeePerCourse: ver.feeConfig?.supplementaryFeePerCourse ?? 500,
-        improvementFeePerCourse: ver.feeConfig?.improvementFeePerCourse ?? 750,
-        lateFeeAmount: ver.feeConfig?.lateFeeAmount ?? 300,
-        waiverSupported: ver.feeConfig?.waiverSupported ?? true,
-      },
-      approvalHierarchyText: (ver.approvalHierarchy || ['board_review', 'principal_approval', 'published']).join(' → '),
-    });
+    setVForm(versionToFormState(ver));
   }
 
   function openPolicyDrawer(policyId: string) {
@@ -225,42 +281,8 @@ export default function ExamPoliciesPage() {
     setActiveSection('general');
   }
 
-  const effectiveForm = vForm ?? (currentVersion ? {
-    effectiveFrom: currentVersion.effectiveFrom ? String(currentVersion.effectiveFrom).slice(0, 10) : '',
-    effectiveTo: currentVersion.effectiveTo ? String(currentVersion.effectiveTo).slice(0, 10) : '',
-    summary: currentVersion.summary || '',
-    gradeTemplateId: currentVersion.gradeTemplateId || '',
-    fractionalMarksRule: currentVersion.fractionalMarksRule || 'nearest',
-    roundingPrecision: currentVersion.roundingPrecision ?? 2,
-    maxMarks: currentVersion.maxMarks ?? 100,
-    internalWeightage: currentVersion.internalWeightage ?? 30,
-    externalWeightage: currentVersion.externalWeightage ?? 70,
-    practicalWeightage: currentVersion.practicalWeightage ?? 0,
-    internalMinPercent: currentVersion.internalMinPercent ?? 0,
-    externalMinPercent: currentVersion.externalMinPercent ?? 35,
-    overallMinPercent: currentVersion.overallMinPercent ?? 40,
-    attendanceThreshold: currentVersion.attendanceThreshold ?? 75,
-    condonationThreshold: currentVersion.condonationThreshold ?? 65,
-    feeClearanceRequired: currentVersion.feeClearanceRequired ?? true,
-    academicEligibilityRequired: currentVersion.academicEligibilityRequired ?? true,
-    missingDataPolicy: currentVersion.missingDataPolicy || 'pending_verification',
-    allowApprovedExceptions: currentVersion.allowApprovedExceptions ?? true,
-    allowSupplementary: currentVersion.allowSupplementary ?? true,
-    allowImprovement: currentVersion.allowImprovement ?? true,
-    maxAttempts: currentVersion.maxAttempts ?? 5,
-    attemptSelection: currentVersion.attemptSelection || 'best',
-    failedCreditTreatment: currentVersion.failedCreditTreatment || 'include_zero_gp',
-    excludeAuditCredits: currentVersion.excludeAuditCredits ?? true,
-    graceMarksEnabled: currentVersion.graceMarksEnabled ?? false,
-    maxGraceMarks: currentVersion.maxGraceMarks ?? 0,
-    moderationEnabled: currentVersion.moderationEnabled ?? false,
-    maxModerationPercent: currentVersion.maxModerationPercent ?? 0,
-    promotionMinCreditsPercent: currentVersion.promotionMinCreditsPercent ?? 50,
-    maxBacklogsForPromotion: currentVersion.maxBacklogsForPromotion ?? 4,
-    detentionEnabled: currentVersion.detentionEnabled ?? true,
-    feeConfig: currentVersion.feeConfig || DEMO_PRESET_RULES.feeConfig,
-    approvalHierarchyText: (currentVersion.approvalHierarchy || DEMO_PRESET_RULES.approvalHierarchy).join(' → '),
-  } : null);
+  const baselineForm = currentVersion ? versionToFormState(currentVersion) : null;
+  const effectiveForm = vForm ?? baselineForm;
 
   const createPolicyMut = useMutation({
     mutationFn: createExamPolicy,
@@ -282,6 +304,7 @@ export default function ExamPoliciesPage() {
       qc.invalidateQueries({ queryKey: ['exam-policies'] });
       qc.invalidateQueries({ queryKey: ['exam-policy', selectedPolicyId] });
       qc.invalidateQueries({ queryKey: ['exam-dashboard'] });
+      setVForm(null);
     },
     onError: (err: any) => toast.error('Save failed', err?.response?.data?.error || err?.message),
   });
@@ -338,6 +361,10 @@ export default function ExamPoliciesPage() {
   const thresholdInvalid = effectiveForm ? Number(effectiveForm.condonationThreshold) > Number(effectiveForm.attendanceThreshold) : false;
 
   const isVersionReadOnly = !currentVersion || currentVersion.status !== 'draft' || currentVersion.isReferencedBySession || !canUpdate;
+  const hasUnsavedChanges = useMemo(() => {
+    if (isVersionReadOnly || !effectiveForm || !baselineForm) return false;
+    return JSON.stringify(buildVersionPayload(effectiveForm)) !== JSON.stringify(buildVersionPayload(baselineForm));
+  }, [isVersionReadOnly, effectiveForm, baselineForm]);
 
   // Grade bands preview: frozen snapshot on published OR live selected GradeTemplate while editing draft
   const selectedLiveTpl = useMemo(() => {
@@ -351,57 +378,50 @@ export default function ExamPoliciesPage() {
 
   function saveDraftChanges() {
     if (!selectedPolicyId || !currentVersion || !effectiveForm || weightInvalid || thresholdInvalid) return;
-    const hierarchy = effectiveForm.approvalHierarchyText
-      .split(/→|->|,/)
-      .map((s: string) => s.trim())
-      .filter(Boolean);
-
     saveDraftMut.mutate({
       policyId: selectedPolicyId,
       versionId: currentVersion._id,
-      payload: {
-        ...(effectiveForm.effectiveFrom ? { effectiveFrom: effectiveForm.effectiveFrom } : {}),
-        ...(effectiveForm.effectiveTo ? { effectiveTo: effectiveForm.effectiveTo } : {}),
-        ...(effectiveForm.summary ? { summary: effectiveForm.summary } : {}),
-        gradeTemplateId: effectiveForm.gradeTemplateId || undefined,
-        fractionalMarksRule: effectiveForm.fractionalMarksRule,
-        roundingPrecision: Number(effectiveForm.roundingPrecision),
-        maxMarks: Number(effectiveForm.maxMarks),
-        internalWeightage: Number(effectiveForm.internalWeightage),
-        externalWeightage: Number(effectiveForm.externalWeightage),
-        practicalWeightage: Number(effectiveForm.practicalWeightage),
-        internalMinPercent: Number(effectiveForm.internalMinPercent),
-        externalMinPercent: Number(effectiveForm.externalMinPercent),
-        overallMinPercent: Number(effectiveForm.overallMinPercent),
-        attendanceThreshold: Number(effectiveForm.attendanceThreshold),
-        condonationThreshold: Number(effectiveForm.condonationThreshold),
-        feeClearanceRequired: Boolean(effectiveForm.feeClearanceRequired),
-        academicEligibilityRequired: Boolean(effectiveForm.academicEligibilityRequired),
-        missingDataPolicy: effectiveForm.missingDataPolicy,
-        allowApprovedExceptions: Boolean(effectiveForm.allowApprovedExceptions),
-        allowSupplementary: Boolean(effectiveForm.allowSupplementary),
-        allowImprovement: Boolean(effectiveForm.allowImprovement),
-        maxAttempts: Number(effectiveForm.maxAttempts),
-        attemptSelection: effectiveForm.attemptSelection,
-        failedCreditTreatment: effectiveForm.failedCreditTreatment,
-        excludeAuditCredits: Boolean(effectiveForm.excludeAuditCredits),
-        graceMarksEnabled: Boolean(effectiveForm.graceMarksEnabled),
-        maxGraceMarks: effectiveForm.graceMarksEnabled ? Number(effectiveForm.maxGraceMarks) : 0,
-        moderationEnabled: Boolean(effectiveForm.moderationEnabled),
-        maxModerationPercent: effectiveForm.moderationEnabled ? Number(effectiveForm.maxModerationPercent) : 0,
-        promotionMinCreditsPercent: Number(effectiveForm.promotionMinCreditsPercent),
-        maxBacklogsForPromotion: Number(effectiveForm.maxBacklogsForPromotion),
-        detentionEnabled: Boolean(effectiveForm.detentionEnabled),
-        feeConfig: {
-          ...effectiveForm.feeConfig,
-          regularFeeAmount: Number(effectiveForm.feeConfig?.regularFeeAmount ?? 0),
-          supplementaryFeePerCourse: Number(effectiveForm.feeConfig?.supplementaryFeePerCourse ?? 0),
-          improvementFeePerCourse: Number(effectiveForm.feeConfig?.improvementFeePerCourse ?? 0),
-          lateFeeAmount: Number(effectiveForm.feeConfig?.lateFeeAmount ?? 0),
-        },
-        approvalHierarchy: hierarchy.length > 0 ? hierarchy : ['board_review', 'principal_approval', 'published'],
-      },
+      payload: buildVersionPayload(effectiveForm),
     });
+  }
+
+  async function handlePublishCurrentVersion() {
+    if (!policyDetail || !currentVersion || !effectiveForm) return;
+    if (weightInvalid || thresholdInvalid || !effectiveForm.gradeTemplateId) {
+      toast.error('Cannot publish', 'Ensure weightages sum to 100%, condonation <= attendance, and a Grade Template is selected.');
+      return;
+    }
+
+    if (hasUnsavedChanges) {
+      const c = await confirmAction({
+        title: `Save Draft & Publish v${currentVersion.version}?`,
+        message: 'You have unsaved draft edits. Publishing will save your draft changes first, freeze its Grade Template snapshot, and make this version permanently immutable.',
+        confirmLabel: 'Save & Publish',
+        tone: 'primary',
+      });
+      if (!c.confirmed) return;
+      try {
+        await saveDraftMut.mutateAsync({
+          policyId: policyDetail._id,
+          versionId: currentVersion._id,
+          payload: buildVersionPayload(effectiveForm),
+        });
+      } catch {
+        return; // Keep unsaved changes in editor if save failed
+      }
+      publishMut.mutate({ policyId: policyDetail._id, versionId: currentVersion._id });
+      return;
+    }
+
+    const c = await confirmAction({
+      title: `Publish Policy v${currentVersion.version}?`,
+      message: 'Once published, this version becomes permanently immutable and takes a frozen snapshot of its Grade Template.',
+      confirmLabel: 'Publish Version',
+      tone: 'primary',
+    });
+    if (c.confirmed) {
+      publishMut.mutate({ policyId: policyDetail._id, versionId: currentVersion._id });
+    }
   }
 
   function handleCreatePolicySubmit(e: React.FormEvent) {
@@ -418,6 +438,8 @@ export default function ExamPoliciesPage() {
       isDemoPolicy: createHeader.isDemoPolicy,
       initialVersion: {
         ...DEMO_PRESET_RULES,
+        allowSupplementary: createHeader.examType !== 'improvement',
+        allowImprovement: createHeader.examType !== 'supplementary',
         ...(createHeader.gradeTemplateId ? { gradeTemplateId: createHeader.gradeTemplateId } : {}),
       },
     });
@@ -637,7 +659,19 @@ export default function ExamPoliciesPage() {
       {/* Structured 9-Section Policy Editor Drawer */}
       <Drawer
         open={!!selectedPolicyId}
-        onClose={() => setSelectedPolicyId(null)}
+        onClose={async () => {
+          if (hasUnsavedChanges) {
+            const c = await confirmAction({
+              title: 'Discard unsaved draft edits?',
+              message: 'You have unsaved changes on this policy draft. Closing now will discard them.',
+              confirmLabel: 'Discard & Close',
+              tone: 'danger',
+            });
+            if (!c.confirmed) return;
+          }
+          setVForm(null);
+          setSelectedPolicyId(null);
+        }}
         title={policyDetail ? `${policyDetail.code} — ${policyDetail.name}` : 'Examination Policy Editor'}
         description={policyDetail ? `${policyDetail.regulationId?.code || 'All Regulations'} · ${policyDetail.programmeId?.code || 'All Programmes'} · ${policyDetail.examType}` : undefined}
         widthClass="max-w-4xl"
@@ -648,13 +682,23 @@ export default function ExamPoliciesPage() {
           <div className="space-y-4">
             {/* Version Switcher + Actions Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 border rounded-xl p-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label className="text-xs font-medium text-gray-600">Version:</label>
                 <select
                   aria-label="Policy Version"
                   value={currentVersion._id}
-                  onChange={(e) => {
-                    const found = policyDetail.versions.find((v: any) => v._id === e.target.value);
+                  onChange={async (e) => {
+                    const nextId = e.target.value;
+                    if (hasUnsavedChanges) {
+                      const c = await confirmAction({
+                        title: 'Discard unsaved draft edits?',
+                        message: 'Switch version and discard unsaved changes on the current draft?',
+                        confirmLabel: 'Switch & Discard',
+                        tone: 'danger',
+                      });
+                      if (!c.confirmed) return;
+                    }
+                    const found = policyDetail.versions.find((v: any) => v._id === nextId);
                     if (found) selectVersionForEditor(found);
                   }}
                   className="border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-medium"
@@ -667,6 +711,7 @@ export default function ExamPoliciesPage() {
                 </select>
                 <Badge variant={VERSION_STATUS_BADGE[currentVersion.status]}>{currentVersion.status}</Badge>
                 {policyDetail.isDemoPolicy && <Badge variant="purple">DEMO POLICY</Badge>}
+                {hasUnsavedChanges && <Badge variant="warning">Unsaved Draft Changes</Badge>}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -681,19 +726,12 @@ export default function ExamPoliciesPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={publishMut.isPending || currentVersion.isIncompleteGrading}
-                      onClick={async () => {
-                        const c = await confirmAction({
-                          title: `Publish Policy v${currentVersion.version}?`,
-                          message: 'Once published, this version becomes permanently immutable and takes a frozen snapshot of its Grade Template.',
-                          confirmLabel: 'Publish Version',
-                          tone: 'primary',
-                        });
-                        if (c.confirmed) publishMut.mutate({ policyId: policyDetail._id, versionId: currentVersion._id });
-                      }}
+                      disabled={saveDraftMut.isPending || publishMut.isPending || !effectiveForm.gradeTemplateId || weightInvalid || thresholdInvalid}
+                      onClick={handlePublishCurrentVersion}
+                      title={!effectiveForm.gradeTemplateId ? 'Select a Grade Template before publishing' : hasUnsavedChanges ? 'Saves draft changes first before publishing' : `Publish v${currentVersion.version}`}
                       className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-700 disabled:opacity-50"
                     >
-                      <CheckCircle size={13} /> Publish v{currentVersion.version}
+                      <CheckCircle size={13} /> {hasUnsavedChanges ? `Save & Publish v${currentVersion.version}` : `Publish v${currentVersion.version}`}
                     </button>
                   </>
                 )}
@@ -1006,6 +1044,23 @@ export default function ExamPoliciesPage() {
 
               {activeSection === 'history' && (
                 <div className="space-y-4">
+                  {(policyDetail.referencedSessions || []).length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase text-gray-500 mb-2">Session Version Pins (Preserved History)</h4>
+                      <div className="space-y-1.5">
+                        {policyDetail.referencedSessions.map((ses: any) => (
+                          <div key={ses._id} className="flex items-center justify-between text-xs border rounded-lg px-3 py-2 bg-indigo-50/40">
+                            <div>
+                              <span className="font-mono font-medium text-navy">{ses.code}</span> · {ses.name}
+                            </div>
+                            <span className="text-gray-600 font-medium">
+                              Pinned to v{ses.examPolicyVersion ?? 'latest'} ({ses.status.replace('_', ' ')})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div>
                     <h4 className="text-xs font-semibold uppercase text-gray-500 mb-2">Version Ledger</h4>
                     <div className="space-y-1.5">

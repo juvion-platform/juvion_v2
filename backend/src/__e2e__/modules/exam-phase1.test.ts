@@ -8,6 +8,7 @@ import { createTestStudent } from '../factories/student.factory';
 import { createTestCourse, createTestFaculty, createTestCourseOffering } from '../factories/academic.factory';
 import { College } from '../../models/College';
 import { AcademicYear } from '../../models/academic-structure/AcademicYear';
+import { Semester } from '../../models/academic-structure/Semester';
 import { Regulation } from '../../models/academic-structure/Regulation';
 import { Person } from '../../models/people/Person';
 import { Staff } from '../../models/people/Staff';
@@ -198,7 +199,7 @@ describe('012 Phase 1 — Examination Branch APIs, Dashboard, Sessions, Policies
     });
     expect(evalRes.status).toBe(201);
 
-    // 4. GradeTemplate: duplicate band letter or >100% -> 400
+    // 4. GradeTemplate: duplicate band letter, invalid fail GP, inverted GP, or >100% -> 400
     expect(
       (await api.as(t.exam!).post('/api/academics/exam-config/grade-templates').send({
         name: 'Dup Band',
@@ -207,6 +208,31 @@ describe('012 Phase 1 — Examination Branch APIs, Dashboard, Sessions, Policies
         bands: [
           { letter: 'A', minValue: 80, gradePoint: 9 },
           { letter: 'A', minValue: 70, gradePoint: 8 },
+        ],
+      })).status,
+    ).toBe(400);
+
+    expect(
+      (await api.as(t.exam!).post('/api/academics/exam-config/grade-templates').send({
+        name: 'Bad Fail GP',
+        scheme: 'absolute',
+        basis: 'percentage',
+        bands: [
+          { letter: 'A', minValue: 70, gradePoint: 8 },
+          { letter: 'F', minValue: 0, gradePoint: 2 },
+        ],
+      })).status,
+    ).toBe(400);
+
+    expect(
+      (await api.as(t.exam!).post('/api/academics/exam-config/grade-templates').send({
+        name: 'Inverted GP Order',
+        scheme: 'absolute',
+        basis: 'percentage',
+        bands: [
+          { letter: 'O', minValue: 90, gradePoint: 8 },
+          { letter: 'A', minValue: 70, gradePoint: 9 },
+          { letter: 'F', minValue: 0, gradePoint: 0 },
         ],
       })).status,
     ).toBe(400);
@@ -382,6 +408,92 @@ describe('012 Phase 1 — Examination Branch APIs, Dashboard, Sessions, Policies
     expect(v1After.status).toBe('superseded');
     expect(v1After.gradeTemplateSnapshot.bands.length).toBe(4);
 
+    // Link a historical regular session pinned to v2, then publish v3 -> session keeps v2 pin & v2 becomes superseded
+    const histSessRes = await api.as(t.exam!).post('/api/academics/exam-sessions').send({
+      code: 'REG-HIST-PIN',
+      name: 'Historical Regular Pinned v2',
+      examType: 'regular',
+      academicYearId: fx.ay._id,
+      semesterIds: [fx.sem1._id],
+      programmeIds: [fx.btech._id],
+      regulationId: fx.regulation._id,
+      examPolicyId: polId,
+      registrationOpenAt: '2026-08-01',
+      registrationCloseAt: '2026-08-15',
+      examStartDate: '2026-09-01',
+      examEndDate: '2026-09-10',
+    });
+    expect(histSessRes.status).toBe(201);
+    expect(histSessRes.body.examPolicyVersion).toBe(2);
+
+    const v3Draft = await api.as(t.exam!).post(`/api/academics/exam-policies/${polId}/versions`).send({
+      cloneFromVersionId: pubV2.body._id,
+      summary: 'Bump to v3',
+    });
+    expect(v3Draft.status).toBe(201);
+    expect(
+      (await api.as(t.exam!).post(`/api/academics/exam-policies/${polId}/versions/${v3Draft.body._id}/publish`)).status,
+    ).toBe(200);
+
+    const pinnedSessAfter = await api.as(t.exam!).get(`/api/academics/exam-sessions/${histSessRes.body._id}`);
+    expect(pinnedSessAfter.status).toBe(200);
+    expect(pinnedSessAfter.body.examPolicyVersion).toBe(2);
+
+    const polWithPins = await api.as(t.exam!).get(`/api/academics/exam-policies/${polId}`);
+    expect(polWithPins.status).toBe(200);
+    const v2PinCheck = polWithPins.body.versions.find((v: any) => v.version === 2);
+    expect(v2PinCheck.status).toBe('superseded');
+    expect(v2PinCheck.isReferencedBySession).toBe(true);
+    expect(polWithPins.body.referencedSessions.some((s: any) => s.code === 'REG-HIST-PIN' && s.examPolicyVersion === 2)).toBe(true);
+
+    // Supplementary policy cannot be assigned to improvement session unless allowImprovement=true
+    const suppOnlyPol = await api.as(t.exam!).post('/api/academics/exam-policies').send({
+      code: 'POL-SUPP-ONLY',
+      name: 'Supplementary Only Policy',
+      examType: 'supplementary',
+      regulationId: fx.regulation._id,
+      programmeId: fx.btech._id,
+    });
+    expect(suppOnlyPol.status).toBe(201);
+    expect(suppOnlyPol.body.versions[0].allowImprovement).toBe(false);
+
+    const compatImp = await api.as(t.exam!).get('/api/academics/exam-policies?compatibleExamType=improvement&excludeRetired=true');
+    expect(compatImp.status).toBe(200);
+    expect(compatImp.body.items.some((p: any) => p.code === 'POL-SUPP-ONLY')).toBe(false);
+
+    expect(
+      (await api.as(t.exam!).post('/api/academics/exam-sessions').send({
+        code: 'IMP-BAD-SUPP',
+        name: 'Invalid Improvement With Supp Only Policy',
+        examType: 'improvement',
+        academicYearId: fx.ay._id,
+        regulationId: fx.regulation._id,
+        examPolicyId: suppOnlyPol.body._id,
+        registrationOpenAt: '2026-08-01',
+        registrationCloseAt: '2026-08-15',
+        examStartDate: '2026-09-01',
+        examEndDate: '2026-09-10',
+      })).status,
+    ).toBe(400);
+
+    // Enabling allowImprovement explicitly allows assignment
+    await api.as(t.exam!).put(`/api/academics/exam-policies/${suppOnlyPol.body._id}/versions/${suppOnlyPol.body.versions[0]._id}`).send({
+      allowImprovement: true,
+    });
+    const impAllowed = await api.as(t.exam!).post('/api/academics/exam-sessions').send({
+      code: 'IMP-OK-SUPP',
+      name: 'Improvement With Explicit Supp Policy',
+      examType: 'improvement',
+      academicYearId: fx.ay._id,
+      regulationId: fx.regulation._id,
+      examPolicyId: suppOnlyPol.body._id,
+      registrationOpenAt: '2026-08-01',
+      registrationCloseAt: '2026-08-15',
+      examStartDate: '2026-09-01',
+      examEndDate: '2026-09-10',
+    });
+    expect(impAllowed.status).toBe(201);
+
     // Audit history is readable for ST-EXAM
     const hist = await api.as(t.exam!).get(`/api/academics/exam-policies/${polId}/history`);
     expect(hist.status).toBe(200);
@@ -390,7 +502,72 @@ describe('012 Phase 1 — Examination Branch APIs, Dashboard, Sessions, Policies
 
   it('ExamSessions & Dashboard: enforces date/transition/duplicate/cross-college/HOD rules and serves live scoped metrics', async () => {
     const polList = await api.as(t.exam!).get('/api/academics/exam-policies?search=POL-DEMO-1');
-    const policyId = polList.body.items[0]._id;
+    const regularPolicyId = polList.body.items[0]._id;
+
+    // Cross-year semester mismatch -> 400
+    const prevYear = await AcademicYear.create({
+      collegeId: fx.collegeId,
+      code: 'AY2023-24',
+      label: '2023-24',
+      startDate: new Date('2023-06-01'),
+      endDate: new Date('2024-05-31'),
+      isCurrent: false,
+    });
+    const prevYearSem = await Semester.create({
+      collegeId: fx.collegeId,
+      academicYearId: prevYear._id,
+      number: 1,
+      year: 2023,
+      startDate: new Date('2023-07-01'),
+      endDate: new Date('2023-12-15'),
+      status: 'completed',
+    });
+    expect(
+      (await api.as(t.exam!).post('/api/academics/exam-sessions').send({
+        code: 'SESS-BAD-SEM',
+        name: 'Mismatched Year Sem',
+        examType: 'regular',
+        academicYearId: fx.ay._id,
+        semesterIds: [prevYearSem._id],
+        registrationOpenAt: '2026-08-01',
+        registrationCloseAt: '2026-08-15',
+        examStartDate: '2026-09-01',
+        examEndDate: '2026-09-10',
+      })).status,
+    ).toBe(400);
+
+    // Incompatible regular policy assigned to mid session -> 400
+    expect(
+      (await api.as(t.hodCse!).post('/api/academics/exam-sessions').send({
+        code: 'CSE-MID-BADPOL',
+        name: 'CSE Mid Bad Policy',
+        examType: 'mid',
+        academicYearId: fx.ay._id,
+        semesterIds: [fx.sem1._id],
+        programmeIds: [fx.btech._id],
+        regulationId: fx.regulation._id,
+        examPolicyId: regularPolicyId,
+        registrationOpenAt: '2026-08-01',
+        registrationCloseAt: '2026-08-15',
+        examStartDate: '2026-09-01',
+        examEndDate: '2026-09-10',
+      })).status,
+    ).toBe(400);
+
+    const gtList = await api.as(t.exam!).get('/api/academics/exam-config/grade-templates?search=Standard');
+    const midPol = await api.as(t.exam!).post('/api/academics/exam-policies').send({
+      code: 'POL-MID-1',
+      name: 'Mid Term Policy',
+      examType: 'mid',
+      regulationId: fx.regulation._id,
+      programmeId: fx.btech._id,
+      initialVersion: { gradeTemplateId: gtList.body.items[0]._id },
+    });
+    expect(midPol.status).toBe(201);
+    const policyId = midPol.body._id;
+    expect(
+      (await api.as(t.exam!).post(`/api/academics/exam-policies/${policyId}/versions/${midPol.body.versions[0]._id}/publish`)).status,
+    ).toBe(200);
 
     // Cross-college AcademicYear -> 400
     expect(
@@ -531,9 +708,38 @@ describe('012 Phase 1 — Examination Branch APIs, Dashboard, Sessions, Policies
     // CSE HOD dashboard is narrowed to CSE student only (1 total, 1 eligible, 0 ineligible)
     const cseDash = await api.as(t.hodCse!).get('/api/academics/exams/dashboard');
     expect(cseDash.status).toBe(200);
+    expect(cseDash.body.summary.registeredStudents).toBe(1);
     expect(cseDash.body.summary.totalRegistrations).toBe(1);
     expect(cseDash.body.summary.eligibleStudents).toBe(1);
     expect(cseDash.body.summary.ineligibleStudents).toBe(0);
+    expect(cseDash.body.summary.expectedMarksCount).toBe(1);
+    expect(cseDash.body.summary.pendingMarksEntry).toBe(1);
+    expect(cseDash.body.summary.hallTicketDenominator).toBe(1);
+
+    // Second registration for same CSE student verifies distinct student vs registration record denominators
+    const c2 = await createTestCourse(fx.collegeId, { code: 'CS102', name: 'Algorithms', regulationId: String(fx.regulation._id), departmentId: String(fx.cse._id) });
+    const off2 = await createTestCourseOffering(fx.collegeId, { courseId: String(c2._id), semesterId: String(fx.sem1._id), sectionId: String(fx.cseSection._id), facultyId: String((await Faculty.findOne({ collegeId: fx.collegeId }))!._id) });
+    await ExamRegistration.create({
+      collegeId: fx.collegeId,
+      studentId: cseStudentId,
+      courseOfferingId: off2._id,
+      semesterId: fx.sem1._id,
+      examType: 'regular',
+      isEligible: true,
+      feeClearanceStatus: 'cleared',
+      attendanceClearance: true,
+      status: 'approved',
+      examSessionId: regSess._id,
+    });
+    const cseDash2 = await api.as(t.hodCse!).get('/api/academics/exams/dashboard');
+    expect(cseDash2.status).toBe(200);
+    expect(cseDash2.body.summary.registeredStudents).toBe(1);
+    expect(cseDash2.body.summary.totalRegistrations).toBe(2);
+    expect(cseDash2.body.summary.eligibleStudents).toBe(1);
+    expect(cseDash2.body.summary.eligibleRegistrations).toBe(2);
+    expect(cseDash2.body.summary.expectedMarksCount).toBe(2);
+    expect(cseDash2.body.summary.pendingMarksEntry).toBe(2);
+    expect(cseDash2.body.summary.hallTicketDenominator).toBe(1);
 
     // Student blocked (403)
     expect((await api.as(studentToken).get('/api/academics/exams/dashboard')).status).toBe(403);

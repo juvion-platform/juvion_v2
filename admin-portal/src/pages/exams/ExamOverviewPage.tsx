@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  CalendarClock, Users, CheckCircle2, XCircle, Hourglass, IndianRupee,
+  CalendarClock, Users, CheckCircle2, IndianRupee,
   Ticket, FileEdit, ShieldCheck, ClipboardCheck, Globe, RotateCcw,
   AlertTriangle, Info, ArrowRight, Filter, RotateCw,
 } from 'lucide-react';
 import { getExamDashboard, listExamSessions, type ExamDashboardFilters } from '../../services/exams';
+import { formatDateRange } from './ExamSessionsPage';
 import {
   listAcademicYears,
   listSemesters,
@@ -66,12 +67,12 @@ export default function ExamOverviewPage() {
   const hasFilters = Object.values(filters).some(Boolean);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold text-navy">Examination Branch Overview</h2>
-          <p className="text-sm text-gray-500 mt-0.5">
+          <p className="text-xs text-gray-500 mt-0.5">
             Live examination cycle health, readiness tracking, schedules, and configuration action items.
           </p>
         </div>
@@ -94,10 +95,10 @@ export default function ExamOverviewPage() {
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 uppercase tracking-wide">
-            <Filter size={13} /> Dashboard Scope Filters
+      <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-sm">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 uppercase tracking-wide">
+            <Filter size={12} /> Dashboard Scope Filters
           </div>
           {hasFilters && (
             <button
@@ -109,7 +110,7 @@ export default function ExamOverviewPage() {
             </button>
           )}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
           <select aria-label="Academic Year" value={filters.academicYearId || ''} onChange={(e) => setFilter('academicYearId', e.target.value)} className={selectCls}>
             <option value="">All Academic Years</option>
             {(yearsData?.items || []).map((y: any) => (
@@ -156,41 +157,103 @@ export default function ExamOverviewPage() {
       </div>
 
       {isError && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
+        <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 text-sm text-red-700">
           Failed to load dashboard metrics: {(error as any)?.response?.data?.error || (error as any)?.message || 'Unknown error'}
         </div>
       )}
 
-      {/* Summary KPIs */}
+      {/* Summary KPIs (2 balanced rows × 5 cards) */}
       <div>
-        <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Live Examination Metrics</h3>
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3.5">
-          <StatCard label="Active Sessions" value={s?.activeExamSessions ?? 0} icon={CalendarClock} color="bg-indigo-50 text-indigo-600" loading={isLoading} to="/exams/sessions" />
-          <StatCard label="Upcoming Exams" value={s?.upcomingExams ?? 0} icon={ClipboardCheck} color="bg-sky-50 text-sky-600" loading={isLoading} />
-          <StatCard label="Registered Students" value={s?.totalRegistrations ?? 0} icon={Users} color="bg-blue-50 text-blue-600" loading={isLoading} />
-          <StatCard label="Eligible" value={s?.eligibleStudents ?? 0} icon={CheckCircle2} color="bg-emerald-50 text-emerald-600" loading={isLoading} />
-          <StatCard label="Ineligible" value={s?.ineligibleStudents ?? 0} icon={XCircle} color="bg-rose-50 text-rose-600" loading={isLoading} />
-          <StatCard label="Pending Eligibility" value={s?.pendingEligibilityVerification ?? 0} icon={Hourglass} color="bg-amber-50 text-amber-600" loading={isLoading} />
+        <h3 className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-2">Live Examination Metrics</h3>
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
           <StatCard
-            label="Fee Clearance"
-            value={s?.feeClearanceRate !== null && s?.feeClearanceRate !== undefined ? `${s.feeClearanceRate}% (${s.feeClearedRegistrations})` : '—'}
-            icon={IndianRupee}
-            color="bg-green-50 text-green-600"
+            label="Active Sessions"
+            value={s?.activeExamSessions ?? 0}
+            icon={CalendarClock}
+            color="bg-indigo-50 text-indigo-600"
+            trend={s?.totalSessions !== undefined ? `of ${s.totalSessions} total cycles` : undefined}
+            loading={isLoading}
+            to="/exams/sessions"
+          />
+          <StatCard
+            label="Registered Students"
+            value={s?.registeredStudents ?? s?.totalRegistrations ?? 0}
+            icon={Users}
+            color="bg-blue-50 text-blue-600"
+            trend={`${s?.totalRegistrations ?? 0} registration records`}
             loading={isLoading}
           />
-          <StatCard label="Hall Tickets" value={`${s?.hallTicketsIssued ?? 0} / ${s?.hallTicketsGenerated ?? 0}`} icon={Ticket} color="bg-teal-50 text-teal-600" trend="Issued / Total" loading={isLoading} />
-          <StatCard label="Pending Marks Entry" value={s?.pendingMarksEntry ?? 0} icon={FileEdit} color="bg-orange-50 text-orange-600" loading={isLoading} />
-          <StatCard label="Pending Marks Verification" value={s?.pendingMarksVerification ?? 0} icon={ShieldCheck} color="bg-purple-50 text-purple-600" loading={isLoading} />
-          <StatCard label="Pending Result Approval" value={s?.pendingResultApproval ?? 0} icon={Hourglass} color="bg-yellow-50 text-yellow-700" loading={isLoading} />
-          <StatCard label="Published Results" value={s?.publishedResults ?? 0} icon={Globe} color="bg-emerald-50 text-emerald-700" loading={isLoading} />
-          <StatCard label="Revaluation Requests" value={s?.revaluationRequests ?? 0} icon={RotateCcw} color="bg-cyan-50 text-cyan-600" trend={s?.pendingRevaluations ? `${s.pendingRevaluations} open` : undefined} loading={isLoading} />
+          <StatCard
+            label="Eligible / Ineligible"
+            value={`${s?.eligibleStudents ?? 0} / ${s?.ineligibleStudents ?? 0}`}
+            icon={CheckCircle2}
+            color="bg-emerald-50 text-emerald-600"
+            trend={`${s?.pendingEligibilityVerification ?? 0} pending checks`}
+            loading={isLoading}
+          />
+          <StatCard
+            label="Fee Clearance"
+            value={s?.feeClearanceRate !== null && s?.feeClearanceRate !== undefined ? `${s.feeClearanceRate}%` : '—'}
+            icon={IndianRupee}
+            color="bg-green-50 text-green-600"
+            trend={`${s?.feeClearedRegistrations ?? 0} / ${s?.activeRegistrations ?? s?.totalRegistrations ?? 0} cleared`}
+            loading={isLoading}
+          />
+          <StatCard
+            label="Hall Ticket Readiness"
+            value={`${s?.hallTicketsIssued ?? 0} / ${s?.hallTicketDenominator ?? s?.hallTicketsGenerated ?? 0}`}
+            icon={Ticket}
+            color="bg-teal-50 text-teal-600"
+            trend={`${s?.hallTicketsGenerated ?? 0} generated · Issued/Eligible`}
+            loading={isLoading}
+          />
+          <StatCard
+            label="Upcoming Exams"
+            value={s?.upcomingExams ?? 0}
+            icon={ClipboardCheck}
+            color="bg-sky-50 text-sky-600"
+            trend="Future scheduled papers"
+            loading={isLoading}
+          />
+          <StatCard
+            label="Pending Marks Entry"
+            value={s?.pendingMarksEntry ?? 0}
+            icon={FileEdit}
+            color="bg-orange-50 text-orange-600"
+            trend={`of ${s?.expectedMarksCount ?? s?.eligibleRegistrations ?? 0} expected entries`}
+            loading={isLoading}
+          />
+          <StatCard
+            label="Pending Marks Verification"
+            value={s?.pendingMarksVerification ?? 0}
+            icon={ShieldCheck}
+            color="bg-purple-50 text-purple-600"
+            trend={`of ${s?.enteredMarksCount ?? 0} entered marks`}
+            loading={isLoading}
+          />
+          <StatCard
+            label="Published Results"
+            value={s?.publishedResults ?? 0}
+            icon={Globe}
+            color="bg-emerald-50 text-emerald-700"
+            trend={`${s?.pendingResultApproval ?? 0} awaiting approval`}
+            loading={isLoading}
+          />
+          <StatCard
+            label="Revaluation Requests"
+            value={s?.revaluationRequests ?? 0}
+            icon={RotateCcw}
+            color="bg-cyan-50 text-cyan-600"
+            trend={`${s?.pendingRevaluations ?? 0} open`}
+            loading={isLoading}
+          />
         </div>
       </div>
 
       {/* Action Items + Readiness Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Readiness Progress */}
-        <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
           <h3 className="text-base font-semibold text-navy mb-1">Examination Readiness</h3>
           <p className="text-xs text-gray-500 mb-4">Operational readiness computed from persisted MongoDB records.</p>
           {isLoading ? (
@@ -228,7 +291,7 @@ export default function ExamOverviewPage() {
         </div>
 
         {/* Action Items */}
-        <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
           <h3 className="text-base font-semibold text-navy mb-1">Action Items & Configuration Alerts</h3>
           <p className="text-xs text-gray-500 mb-4">Missing grading rules, unlinked sessions, and active setup items.</p>
           {isLoading ? (
@@ -282,7 +345,7 @@ export default function ExamOverviewPage() {
       </div>
 
       {/* Examination Sessions Overview */}
-      <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+      <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
         <div className="flex items-center justify-between mb-3">
           <div>
             <h3 className="text-base font-semibold text-navy">Examination Sessions Overview</h3>
@@ -306,21 +369,24 @@ export default function ExamOverviewPage() {
             {
               key: 'name',
               label: 'Session',
+              className: 'min-w-[240px] max-w-[340px]',
               render: (r) => (
                 <div>
-                  <div className="font-medium text-navy">{r.name}</div>
-                  <div className="text-[11px] font-mono text-gray-500">{r.code}</div>
+                  <div className="font-medium text-navy leading-snug">{r.name}</div>
+                  <div className="text-[11px] font-mono text-gray-500 mt-0.5">{r.code}</div>
                 </div>
               ),
             },
             {
               key: 'examType',
               label: 'Type',
+              className: 'whitespace-nowrap',
               render: (r) => <Badge variant="info"><span className="capitalize">{r.examType}</span></Badge>,
             },
             {
               key: 'academicYear',
               label: 'Year / Semester',
+              className: 'whitespace-nowrap',
               render: (r) => (
                 <div className="text-xs">
                   <div>{r.academicYear?.code || '—'}</div>
@@ -333,29 +399,33 @@ export default function ExamOverviewPage() {
             {
               key: 'registrationWindow',
               label: 'Registration Dates',
+              className: 'whitespace-nowrap',
               render: (r) => (
-                <span className="text-xs text-gray-600">
-                  {new Date(r.registrationOpenAt).toLocaleDateString('en-IN')} – {new Date(r.registrationCloseAt).toLocaleDateString('en-IN')}
+                <span className="text-xs text-gray-600 tabular-nums">
+                  {formatDateRange(r.registrationOpenAt, r.registrationCloseAt)}
                 </span>
               ),
             },
             {
               key: 'examDates',
               label: 'Exam Period',
+              className: 'whitespace-nowrap',
               render: (r) => (
-                <span className="text-xs text-gray-600">
-                  {new Date(r.examStartDate).toLocaleDateString('en-IN')} – {new Date(r.examEndDate).toLocaleDateString('en-IN')}
+                <span className="text-xs text-gray-600 tabular-nums">
+                  {formatDateRange(r.examStartDate, r.examEndDate)}
                 </span>
               ),
             },
             {
               key: 'status',
               label: 'Status',
+              className: 'whitespace-nowrap',
               render: (r) => <Badge variant={STATUS_BADGE[r.status]}>{r.status.replace('_', ' ')}</Badge>,
             },
             {
               key: 'registrationCount',
               label: 'Progress',
+              className: 'whitespace-nowrap',
               render: (r) => (
                 <div className="text-xs text-gray-600">
                   <span className="font-medium text-navy">{r.registrationCount}</span> reg · {r.scheduleCount} sched · {r.hallTicketsIssued} HT
@@ -367,7 +437,7 @@ export default function ExamOverviewPage() {
       </div>
 
       {/* Upcoming Published Examination Schedules */}
-      <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm">
+      <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
         <div className="flex items-center justify-between mb-3">
           <div>
             <h3 className="text-base font-semibold text-navy">Scheduled Examinations</h3>

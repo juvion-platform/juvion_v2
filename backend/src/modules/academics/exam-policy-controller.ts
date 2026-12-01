@@ -10,6 +10,7 @@ const actor = (req: AuthRequest) => ({
 export async function listExamPoliciesCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const q = req.query as Record<string, string | undefined>;
+    const csvIds = (raw?: string) => (raw ? raw.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
     res.json(
       await svc.listExamPolicies(req.collegeId!, {
         page: parseInt(q.page || '1', 10) || 1,
@@ -20,6 +21,11 @@ export async function listExamPoliciesCtrl(req: AuthRequest, res: Response, next
         departmentId: q.departmentId,
         examType: q.examType,
         status: q.status,
+        excludeRetired: q.excludeRetired === 'true',
+        compatibleExamType: q.compatibleExamType,
+        compatibleRegulationId: q.compatibleRegulationId,
+        compatibleProgrammeIds: csvIds(q.compatibleProgrammeIds),
+        compatibleDepartmentIds: csvIds(q.compatibleDepartmentIds),
       }),
     );
   } catch (e) {

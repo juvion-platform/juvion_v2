@@ -107,8 +107,15 @@ const gradeBandSchema = z.object({
   remark: z.string().trim().max(60).optional(),
 });
 
+const FAIL_GRADE_PATTERN = /^(F|FAIL|U|AB|ABSENT|W)$/i;
+
 function validateGradeBands(
-  v: { scheme?: string; basis?: string; maxMarks?: number; bands?: Array<{ letter: string; minValue: number }> },
+  v: {
+    scheme?: string;
+    basis?: string;
+    maxMarks?: number;
+    bands?: Array<{ letter: string; minValue: number; gradePoint?: number; remark?: string }>;
+  },
   ctx: z.RefinementCtx,
 ) {
   if (v.basis === 'marks' && (!v.maxMarks || v.maxMarks <= 0)) {
@@ -155,7 +162,44 @@ function validateGradeBands(
         message: `Marks cutoff cannot exceed maxMarks (${v.maxMarks})`,
       });
     }
+    if (FAIL_GRADE_PATTERN.test(b.letter.trim()) && b.gradePoint !== undefined && b.gradePoint > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['bands', i, 'gradePoint'],
+        message: `Fail grade "${b.letter}" must have 0 grade points`,
+      });
+    }
   });
+
+  if (bands.length > 1) {
+    const sorted = bands
+      .map((b, origIdx) => ({ ...b, origIdx, isFail: FAIL_GRADE_PATTERN.test(b.letter.trim()) }))
+      .sort((a, b) => b.minValue - a.minValue);
+
+    const lowestPassing = sorted.filter((b) => !b.isFail);
+    const minPassValue = lowestPassing.length > 0 ? lowestPassing[lowestPassing.length - 1]!.minValue : Infinity;
+
+    for (let idx = 0; idx < sorted.length; idx++) {
+      const cur = sorted[idx]!;
+      if (cur.isFail && cur.minValue >= minPassValue) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['bands', cur.origIdx, 'minValue'],
+          message: `Fail grade "${cur.letter}" cutoff must be strictly lower than all passing grades`,
+        });
+      }
+      if (idx > 0) {
+        const higher = sorted[idx - 1]!;
+        if (higher.gradePoint !== undefined && cur.gradePoint !== undefined && cur.gradePoint > higher.gradePoint) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['bands', cur.origIdx, 'gradePoint'],
+            message: `Band "${cur.letter}" (${cur.minValue}) cannot have higher grade points (${cur.gradePoint}) than "${higher.letter}" (${higher.gradePoint})`,
+          });
+        }
+      }
+    }
+  }
 }
 
 const gradeTemplateBase = z.object({

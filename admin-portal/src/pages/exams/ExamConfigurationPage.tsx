@@ -28,6 +28,7 @@ import {
 interface EntityDescriptor {
   slug: string;
   label: string;
+  singularLabel: string;
   description: string;
   icon: any;
   iconColor: string;
@@ -49,6 +50,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
   rooms: {
     slug: 'rooms',
     label: 'Exam Rooms',
+    singularLabel: 'Exam Room',
     description: 'Physical rooms used by exam scheduling. Define capacity and seating grid layout.',
     icon: DoorOpen,
     iconColor: 'bg-blue-50 text-blue-600',
@@ -69,6 +71,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
   evaluators: {
     slug: 'evaluators',
     label: 'Evaluators',
+    singularLabel: 'Evaluator',
     description: 'Internal, external, and cross-college paper evaluators linked cleanly to existing faculty.',
     icon: UserCheck,
     iconColor: 'bg-purple-50 text-purple-600',
@@ -89,6 +92,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
   'grade-templates': {
     slug: 'grade-templates',
     label: 'Grade Templates',
+    singularLabel: 'Grade Template',
     description: 'Grading schemes (absolute/relative × percentage/marks) with validated grade bands.',
     icon: Trophy,
     iconColor: 'bg-amber-50 text-amber-600',
@@ -120,6 +124,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
   'centre-templates': {
     slug: 'centre-templates',
     label: 'Exam Centre Templates',
+    singularLabel: 'Exam Centre Template',
     description: 'Reusable room bundles and invigilator counts for recurring exam cycles.',
     icon: Building2,
     iconColor: 'bg-teal-50 text-teal-600',
@@ -140,6 +145,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
   'question-papers': {
     slug: 'question-papers',
     label: 'Question Paper Schemas',
+    singularLabel: 'Question Paper Schema',
     description: 'Structured paper blueprints (sections × questions × marks). Upload/moderation opens in Phase 4.',
     icon: FileSpreadsheet,
     iconColor: 'bg-rose-50 text-rose-600',
@@ -161,6 +167,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
   signatures: {
     slug: 'signatures',
     label: 'Signature Versions',
+    singularLabel: 'Signature Version',
     description: 'Authorized signatory version metadata and validity windows (storage upload unlocks in Phase 7).',
     icon: Stamp,
     iconColor: 'bg-indigo-50 text-indigo-600',
@@ -187,6 +194,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
   'mooc-subjects': {
     slug: 'mooc-subjects',
     label: 'MOOC Subjects',
+    singularLabel: 'MOOC Subject',
     description: 'UGC-permitted online courses for credit transfer (NPTEL, SWAYAM, Coursera, etc.).',
     icon: Globe,
     iconColor: 'bg-emerald-50 text-emerald-600',
@@ -347,7 +355,7 @@ function EntityCRUDPage({ entity }: { entity: EntityDescriptor }) {
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingRow ? `Edit ${entity.label}` : `New ${entity.label}`}
+        title={editingRow ? `Edit ${entity.singularLabel}` : `New ${entity.singularLabel}`}
         widthClass="max-w-3xl"
       >
         <Form

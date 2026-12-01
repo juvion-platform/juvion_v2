@@ -301,7 +301,9 @@ export function GradeTemplateForm({ initial, saving, onCancel, onSubmit }: FormP
   const { data: regsData } = useQuery({ queryKey: ['academics', 'regulations', 'cfg'], queryFn: () => listRegulations(1, 50) });
 
   const validationError = useMemo(() => {
+    if (basis === 'marks' && (!maxMarks || maxMarks <= 0)) return 'Maximum marks must be positive when grading by marks.';
     if (bands.length === 0) return 'At least one grade band is required.';
+    const FAIL_RE = /^(F|FAIL|U|AB|ABSENT|W)$/i;
     const letters = new Set<string>();
     const mins = new Set<number>();
     for (const b of bands) {
@@ -314,6 +316,28 @@ export function GradeTemplateForm({ initial, saving, onCancel, onSubmit }: FormP
       if (b.minValue < 0) return 'Minimum cutoff cannot be negative.';
       if (basis === 'percentage' && b.minValue > 100) return 'Percentage cutoff cannot exceed 100.';
       if (basis === 'marks' && b.minValue > maxMarks) return `Cutoff cannot exceed maxMarks (${maxMarks}).`;
+      if (FAIL_RE.test(b.letter.trim()) && b.gradePoint !== undefined && b.gradePoint > 0) {
+        return `Fail grade "${b.letter}" must have 0 grade points.`;
+      }
+    }
+    if (bands.length > 1) {
+      const sorted = bands
+        .map((b) => ({ ...b, isFail: FAIL_RE.test(b.letter.trim()) }))
+        .sort((a, b) => b.minValue - a.minValue);
+      const nonFail = sorted.filter((b) => !b.isFail);
+      const minPass = nonFail.length > 0 ? nonFail[nonFail.length - 1]!.minValue : Infinity;
+      for (let i = 0; i < sorted.length; i++) {
+        const cur = sorted[i]!;
+        if (cur.isFail && cur.minValue >= minPass) {
+          return `Fail grade "${cur.letter}" cutoff must be strictly lower than all passing grades.`;
+        }
+        if (i > 0) {
+          const prev = sorted[i - 1]!;
+          if (prev.gradePoint !== undefined && cur.gradePoint !== undefined && cur.gradePoint > prev.gradePoint) {
+            return `Band "${cur.letter}" (${cur.minValue}) cannot have higher grade points than "${prev.letter}" (${prev.gradePoint}).`;
+          }
+        }
+      }
     }
     return null;
   }, [bands, basis, maxMarks]);
@@ -413,13 +437,20 @@ export function GradeTemplateForm({ initial, saving, onCancel, onSubmit }: FormP
             </button>
           )}
         </div>
+        <div className="grid grid-cols-12 gap-2 px-1 text-[11px] font-medium text-gray-500">
+          <span className="col-span-2">Grade</span>
+          <span className="col-span-3">{basis === 'percentage' ? 'Minimum Marks (%)' : 'Minimum Marks'}</span>
+          <span className="col-span-2">Grade Points</span>
+          <span className="col-span-4">Description</span>
+          <span className="col-span-1" />
+        </div>
         <div className="space-y-1.5 max-h-56 overflow-y-auto">
           {bands.map((b, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 items-center">
-              <input disabled={locked} placeholder="Letter" value={b.letter} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, letter: e.target.value } : row))} className={`${inp} col-span-2`} />
-              <input disabled={locked} type="number" step="0.01" placeholder="Min" value={b.minValue} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, minValue: Number(e.target.value) } : row))} className={`${inp} col-span-3`} />
-              <input disabled={locked} type="number" step="0.1" min={0} max={10} placeholder="GP" value={b.gradePoint ?? ''} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, gradePoint: Number(e.target.value) } : row))} className={`${inp} col-span-2`} />
-              <input disabled={locked} placeholder="Remark" value={b.remark || ''} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, remark: e.target.value } : row))} className={`${inp} col-span-4`} />
+              <input aria-label={`Grade letter row ${i + 1}`} disabled={locked} placeholder="Grade" value={b.letter} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, letter: e.target.value } : row))} className={`${inp} col-span-2`} />
+              <input aria-label={`Minimum marks row ${i + 1}`} disabled={locked} type="number" step="0.01" placeholder="Min" value={b.minValue} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, minValue: Number(e.target.value) } : row))} className={`${inp} col-span-3`} />
+              <input aria-label={`Grade points row ${i + 1}`} disabled={locked} type="number" step="0.1" min={0} max={10} placeholder="GP" value={b.gradePoint ?? ''} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, gradePoint: Number(e.target.value) } : row))} className={`${inp} col-span-2`} />
+              <input aria-label={`Description row ${i + 1}`} disabled={locked} placeholder="Description" value={b.remark || ''} onChange={(e) => setBands(bands.map((row, idx) => idx === i ? { ...row, remark: e.target.value } : row))} className={`${inp} col-span-4`} />
               {!locked && bands.length > 1 && (
                 <button type="button" onClick={() => setBands(bands.filter((_, idx) => idx !== i))} className="col-span-1 p-1 text-red-500 hover:bg-red-50 rounded">
                   <Trash2 size={14} />

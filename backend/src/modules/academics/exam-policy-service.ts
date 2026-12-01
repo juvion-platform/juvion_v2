@@ -48,6 +48,77 @@ async function resolveGradeSnapshot(
   };
 }
 
+export function checkPolicySessionCompatibility(
+  policy: {
+    status?: string;
+    examType: string;
+    regulationId?: unknown;
+    programmeId?: unknown;
+    departmentId?: unknown;
+  },
+  versionRules: { allowSupplementary?: boolean; allowImprovement?: boolean } | null | undefined,
+  session: {
+    examType?: string;
+    regulationId?: unknown;
+    programmeIds?: unknown[];
+    departmentIds?: unknown[];
+  },
+): string | null {
+  if (policy.status === 'retired') {
+    return 'Retired examination policies cannot be assigned to an examination session';
+  }
+  const refId = (val: unknown): string | null => {
+    if (!val) return null;
+    if (typeof val === 'object' && val !== null && '_id' in (val as any)) {
+      return String((val as any)._id);
+    }
+    return String(val);
+  };
+
+  const sReg = refId(session.regulationId);
+  const pReg = refId(policy.regulationId);
+  if (sReg && pReg && sReg !== pReg) {
+    return 'Selected examination policy belongs to a different regulation than the session';
+  }
+
+  const pProg = refId(policy.programmeId);
+  if (Array.isArray(session.programmeIds) && session.programmeIds.length > 0 && pProg) {
+    const allowed = new Set(session.programmeIds.map((p) => refId(p)).filter(Boolean));
+    if (!allowed.has(pProg)) {
+      return 'Selected examination policy is scoped to a programme not included in this session';
+    }
+  }
+
+  const pDept = refId(policy.departmentId);
+  if (Array.isArray(session.departmentIds) && session.departmentIds.length > 0 && pDept) {
+    const allowed = new Set(session.departmentIds.map((d) => refId(d)).filter(Boolean));
+    if (!allowed.has(pDept)) {
+      return 'Selected examination policy is scoped to a department not included in this session';
+    }
+  }
+
+  if (session.examType) {
+    if (policy.examType === 'all' || policy.examType === session.examType) {
+      return null;
+    }
+    if (policy.examType === 'supplementary' && session.examType === 'improvement') {
+      if (versionRules?.allowImprovement === true) return null;
+      return 'Supplementary examination policy cannot be assigned to an improvement examination unless explicitly enabled (allowImprovement)';
+    }
+    if (policy.examType === 'regular' && session.examType === 'supplementary') {
+      if (versionRules?.allowSupplementary === true) return null;
+      return 'Regular examination policy does not permit supplementary examinations';
+    }
+    if (policy.examType === 'regular' && session.examType === 'improvement') {
+      if (versionRules?.allowImprovement === true) return null;
+      return 'Regular examination policy does not permit improvement examinations';
+    }
+    return `Examination policy type "${policy.examType}" is incompatible with "${session.examType}" examination sessions`;
+  }
+
+  return null;
+}
+
 export interface ListPoliciesParams {
   page?: number;
   limit?: number;
@@ -57,20 +128,73 @@ export interface ListPoliciesParams {
   departmentId?: string;
   examType?: string;
   status?: string;
+  excludeRetired?: boolean;
+  compatibleExamType?: string;
+  compatibleRegulationId?: string;
+  compatibleProgrammeIds?: string[];
+  compatibleDepartmentIds?: string[];
 }
 
 export async function listExamPolicies(collegeId: string, params: ListPoliciesParams) {
-  const { page = 1, limit = 20, search, regulationId, programmeId, departmentId, examType, status } = params;
+  const {
+    page = 1,
+    limit = 20,
+    search,
+    regulationId,
+    programmeId,
+    departmentId,
+    examType,
+    status,
+    excludeRetired,
+    compatibleExamType,
+    compatibleRegulationId,
+    compatibleProgrammeIds,
+    compatibleDepartmentIds,
+  } = params;
   const filter: Record<string, unknown> = { collegeId };
   scopeNotApplicable(filter);
+  const andClauses: Record<string, unknown>[] = [];
+
   if (regulationId && Types.ObjectId.isValid(regulationId)) filter.regulationId = regulationId;
   if (programmeId && Types.ObjectId.isValid(programmeId)) filter.programmeId = programmeId;
   if (departmentId && Types.ObjectId.isValid(departmentId)) filter.departmentId = departmentId;
   if (examType) filter.examType = examType;
   if (status) filter.status = status;
+  else if (excludeRetired) filter.status = { $ne: 'retired' };
+
+  if (compatibleRegulationId && Types.ObjectId.isValid(compatibleRegulationId)) {
+    andClauses.push({
+      $or: [{ regulationId: compatibleRegulationId }, { regulationId: null }, { regulationId: { $exists: false } }],
+    });
+  }
+  if (compatibleProgrammeIds && compatibleProgrammeIds.length > 0) {
+    const valid = compatibleProgrammeIds.filter((id) => Types.ObjectId.isValid(id));
+    if (valid.length > 0) {
+      andClauses.push({
+        $or: [{ programmeId: { $in: valid } }, { programmeId: null }, { programmeId: { $exists: false } }],
+      });
+    }
+  }
+  if (compatibleDepartmentIds && compatibleDepartmentIds.length > 0) {
+    const valid = compatibleDepartmentIds.filter((id) => Types.ObjectId.isValid(id));
+    if (valid.length > 0) {
+      andClauses.push({
+        $or: [{ departmentId: { $in: valid } }, { departmentId: null }, { departmentId: { $exists: false } }],
+      });
+    }
+  }
+  if (compatibleExamType && !examType) {
+    const candidateTypes = [compatibleExamType, 'all'];
+    if (compatibleExamType === 'improvement') candidateTypes.push('supplementary', 'regular');
+    if (compatibleExamType === 'supplementary') candidateTypes.push('regular');
+    filter.examType = { $in: candidateTypes };
+  }
   if (search?.trim()) {
     const rx = new RegExp(escapeRegex(search.trim()), 'i');
-    filter.$or = [{ code: rx }, { name: rx }, { description: rx }];
+    andClauses.push({ $or: [{ code: rx }, { name: rx }, { description: rx }] });
+  }
+  if (andClauses.length > 0) {
+    filter.$and = andClauses;
   }
 
   const res = await paginate(ExamPolicy, filter, page, limit, { updatedAt: -1 }, [
@@ -104,20 +228,42 @@ export async function listExamPolicies(collegeId: string, params: ListPoliciesPa
   }
   const usageMap = new Map<string, number>(sessionUsage.map((u: any) => [String(u._id), u.count]));
 
+  const mapped = res.items.map((item: any) => {
+    const obj = typeof item.toObject === 'function' ? item.toObject() : item;
+    const pid = String(obj._id);
+    const vers = versionMap.get(pid) ?? [];
+    const latestDoc = vers[0] ?? null;
+    const effectiveVer = obj.activeVersionId && typeof obj.activeVersionId === 'object' ? obj.activeVersionId : latestDoc;
+    return {
+      ...obj,
+      versions: vers,
+      latestVersionDoc: latestDoc,
+      effectiveVersionRules: effectiveVer
+        ? {
+            allowSupplementary: Boolean(effectiveVer.allowSupplementary),
+            allowImprovement: Boolean(effectiveVer.allowImprovement),
+          }
+        : null,
+      referencedSessionCount: usageMap.get(pid) ?? 0,
+    };
+  });
+
+  const filteredItems = compatibleExamType
+    ? mapped.filter(
+        (p: any) =>
+          checkPolicySessionCompatibility(p, p.effectiveVersionRules, {
+            examType: compatibleExamType,
+            regulationId: compatibleRegulationId,
+            programmeIds: compatibleProgrammeIds,
+            departmentIds: compatibleDepartmentIds,
+          }) === null,
+      )
+    : mapped;
+
   return {
     ...res,
-    items: res.items.map((item: any) => {
-      const obj = typeof item.toObject === 'function' ? item.toObject() : item;
-      const pid = String(obj._id);
-      const vers = versionMap.get(pid) ?? [];
-      const latestDoc = vers[0] ?? null;
-      return {
-        ...obj,
-        versions: vers,
-        latestVersionDoc: latestDoc,
-        referencedSessionCount: usageMap.get(pid) ?? 0,
-      };
-    }),
+    items: filteredItems,
+    ...(compatibleExamType ? { total: filteredItems.length } : {}),
   };
 }
 
@@ -213,10 +359,22 @@ export async function createExamPolicy(
   }
 
   let version: IExamPolicyVersion;
+  const effectivePolicyType = payload.examType ?? 'regular';
+  const defaultTypeAttemptFlags = {
+    allowSupplementary:
+      vInput.allowSupplementary !== undefined
+        ? vInput.allowSupplementary
+        : effectivePolicyType !== 'improvement',
+    allowImprovement:
+      vInput.allowImprovement !== undefined
+        ? vInput.allowImprovement
+        : effectivePolicyType !== 'supplementary',
+  };
   try {
     version = await ExamPolicyVersion.create({
       ...DEMO_EXAM_POLICY_DEFAULTS,
       ...vInput,
+      ...defaultTypeAttemptFlags,
       collegeId,
       policyId: policy._id,
       version: 1,
