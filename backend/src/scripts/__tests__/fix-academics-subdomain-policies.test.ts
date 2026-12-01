@@ -103,10 +103,47 @@ describe('fix-academics-subdomain-policies', () => {
     expect(await academicsRows(b)).toEqual(before.b);
   });
 
+  it('covers a non-snapshot college whose own academics row would outrank the system deny, without snapshotting it', async () => {
+    await seedPolicies();
+    const d = await makeCollege('DDD');
+    await Policy.create({ collegeId: d, role: 'hod', module: 'academics', action: '*', effect: 'allow', priority: 800, isActive: true, scope: { departmentOnly: true }, createdBy: 'admin-ui' });
+    await applyMigration({ backupDir: mkdtempSync(join(tmpdir(), 'mig012-')) });
+    const deny = await Policy.findOne({ collegeId: d, role: 'hod', module: 'academics', action: 'approve' }).lean();
+    expect(deny?.effect).toBe('deny');
+    expect(deny?.createdBy).toBe('migration-012');
+    expect(await Policy.countDocuments({ collegeId: d, createdBy: 'snapshot' })).toBe(0);
+  });
+
   it('plans nothing for rows already at the 012 defaults', async () => {
     await seedPolicies();
     const rows = (await Policy.find({ collegeId: null }).lean()) as never[];
     expect(planAcademicsPolicyMigration(rows, null)).toEqual([]);
+  });
+
+  it('detects duplicate policy keys without collapsing them and refuses to apply partial updates', async () => {
+    await seedPolicies();
+    const e = await makeCollege('EEE');
+    await snapshotPoliciesForCollege(e);
+    await makeOld(e);
+    // Insert a duplicate ST-EXAM wildcard row alongside the existing one.
+    await Policy.create({
+      collegeId: e, role: 'staff', personaType: 'ST-EXAM', module: 'academics', action: '*',
+      effect: 'allow', priority: 750, isActive: true, scope: { subDomain: OLD_EXAM_SUBDOMAINS },
+      description: 'Duplicate ST-EXAM wildcard', createdBy: 'snapshot',
+    });
+
+    const beforeE = await academicsRows(e);
+    const beforeSys = await academicsRows(null);
+    const dry = await planAll();
+    const ePlan = dry.find((p) => p.target === e);
+    expect(ePlan?.ops.some((o) => o.type === 'conflict' && o.duplicate && o.key === 'staff|ST-EXAM|academics|*')).toBe(true);
+    // Must not plan a delete or insert for the duplicated key.
+    expect(ePlan?.ops.some((o) => o.type === 'delete' && o.key === 'staff|ST-EXAM|academics|*')).toBe(false);
+
+    await expect(applyMigration({ backupDir: mkdtempSync(join(tmpdir(), 'mig012-')) })).rejects.toThrow(/duplicate policy key/i);
+    // Zero partial or destructive updates across any target.
+    expect(await academicsRows(e)).toEqual(beforeE);
+    expect(await academicsRows(null)).toEqual(beforeSys);
   });
 
   it('refuses a non-local MongoDB unless explicitly allowed', () => {

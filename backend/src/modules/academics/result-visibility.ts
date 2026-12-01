@@ -10,6 +10,7 @@ import { Types } from 'mongoose';
 import { SemesterResult } from '../../models/academic-ops/SemesterResult';
 import { Student } from '../../models/people/Student';
 import { AppError } from '../../middleware/errorHandler';
+import { createAuditLog } from '../../shared/audit';
 import { applyAuthScope, scopeNarrows } from '../../shared/rbac/apply-scope';
 import type { AuthScope } from '../../shared/rbac/types';
 
@@ -33,7 +34,8 @@ async function publishedPairs(collegeId: string, studentFilter: unknown): Promis
  */
 export async function restrictToPublished(filter: Record<string, unknown>, collegeId: string, scope?: AuthScope): Promise<void> {
   if (!isSelfScoped(scope)) return;
-  const pairs = await publishedPairs(collegeId, scope?.studentId ? new Types.ObjectId(scope.studentId) : undefined);
+  // A self-scoped caller without a resolved student (parents today) sees nothing; never load the college.
+  const pairs = scope?.studentId ? await publishedPairs(collegeId, new Types.ObjectId(scope.studentId)) : [];
   const clause = pairs.length ? { $or: pairs.map((p) => ({ studentId: p.studentId, semesterId: p.semesterId })) } : { _id: { $in: [] } };
   filter.$and = [...((filter.$and as unknown[]) ?? []), clause];
 }
@@ -66,4 +68,78 @@ export function overrideReason(role: string | undefined, reason: unknown): strin
     throw new AppError(400, 'An administrator approving or publishing results must give a reason (10–500 characters).');
   }
   return reason.trim();
+}
+
+/**
+ * 012 Data M2 — when grade cards or regular external marks change under a result in
+ * `board_review`, its reviewed figures are stale, so atomically reopen it to `computed`.
+ * `approved` and `published` results are never matched here (status filter is exact).
+ */
+export async function reopenBoardReviewResults(
+  collegeId: string,
+  pairs: Array<{ studentId?: unknown; semesterId?: unknown }>,
+  performedBy: string,
+  reason: string,
+): Promise<number> {
+  const bySemester = new Map<string, Set<string>>();
+  for (const p of pairs) {
+    if (!p.studentId || !p.semesterId) continue;
+    const sem = String(p.semesterId);
+    const set = bySemester.get(sem) ?? new Set<string>();
+    set.add(String(p.studentId));
+    bySemester.set(sem, set);
+  }
+  let totalReopened = 0;
+  for (const [semesterId, studentSet] of bySemester) {
+    const studentIds = [...studentSet];
+    if (!studentIds.length) continue;
+    const res = await SemesterResult.updateMany(
+      { collegeId, semesterId, status: 'board_review', studentId: { $in: studentIds } },
+      { $set: { status: 'computed' } },
+    );
+    const count = res.modifiedCount ?? 0;
+    if (count > 0) {
+      totalReopened += count;
+      await createAuditLog({
+        collegeId,
+        entityType: 'SemesterResult',
+        entityId: semesterId,
+        entityName: `Board review reopened (${reason}) - ${semesterId}`,
+        action: 'update',
+        changes: [{ field: 'status', displayName: 'Result status', oldValue: 'board_review', newValue: `computed (${count} records)` }],
+        performedBy,
+      });
+    }
+  }
+  return totalReopened;
+}
+
+/**
+ * 012 — student ids visible to a narrowed caller (`departmentOnly` or `assignedVia`).
+ * Returns `undefined` when the caller has college-wide scope.
+ */
+export async function scopedStudentIds(collegeId: string, scope?: AuthScope): Promise<string[] | undefined> {
+  if (!scope || !scopeNarrows(scope)) return undefined;
+  const studentFilter: Record<string, unknown> = { collegeId };
+  applyAuthScope(studentFilter, scope, { departmentField: 'branchId', selfField: 'personId' });
+  const rows = await Student.find(studentFilter).select('_id').lean();
+  return rows.map((r) => String(r._id));
+}
+
+/** Intersect optional explicit `studentIds` with optional `scopedStudentIds` result. */
+export function intersectStudentIds(explicit: string[] | undefined, scoped: string[] | undefined): string[] | undefined {
+  if (!explicit) return scoped;
+  if (!scoped) return explicit;
+  const allowed = new Set(scoped.map(String));
+  return explicit.filter((id) => allowed.has(String(id)));
+}
+
+/** 403 if any supplied student id is outside a narrowed caller's department/assigned/self scope. */
+export async function assertStudentsInScope(collegeId: string, studentIds: string[], scope?: AuthScope): Promise<void> {
+  const allowed = await scopedStudentIds(collegeId, scope);
+  if (allowed === undefined) return;
+  const allowedSet = new Set(allowed);
+  if (studentIds.some((id) => !allowedSet.has(String(id)))) {
+    throw new AppError(403, 'One or more students are outside your department or assigned scope.');
+  }
 }

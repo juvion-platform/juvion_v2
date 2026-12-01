@@ -355,10 +355,11 @@ export const deleteCourseFeedback = (id: string) =>
 
 // ─── Promotions (Task 15 — Fee Configuration) ─────────
 /**
- * `POST /academics/results/promote` triggers promotion for all `computed`/
- * `published` semester results in a programme+semester combination. The
- * response mirrors the T9-extended `promoteStudents` service return value:
- *   { promoted, detained, yearBack, deferredPins: [{ studentId, reason, targetYear }] }
+ * `POST /academics/results/promote` triggers promotion for the `published`
+ * semester results of a programme+semester (012: computed or in-review results
+ * are not acted on; they are counted in `skippedUnpublished`). The response
+ * mirrors the `promoteStudents` service return value:
+ *   { promoted, detained, yearBack, deferredPins: [{ studentId, reason, targetYear }], skippedUnpublished }
  * Deferred pins are consumed by `PromotionResultsPanel` to list students
  * whose Year-N+1 FeeStructureInstance isn't published yet.
  */
@@ -373,6 +374,8 @@ export interface PromotionSummary {
   detained: number;
   yearBack: number;
   deferredPins: DeferredPin[];
+  /** 012 — results of this programme/semester not yet published, so not promoted. */
+  skippedUnpublished?: number;
 }
 
 export const promoteStudents = (data: { semesterId: string; programmeId: string }): Promise<PromotionSummary> =>

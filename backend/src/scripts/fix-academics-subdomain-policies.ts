@@ -21,6 +21,7 @@
  */
 /* eslint-disable no-console */
 import mongoose from 'mongoose';
+const { EJSON } = mongoose.mongo.BSON;
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -50,17 +51,25 @@ async function rowsOf(target: string | null): Promise<PolicyRow[]> {
   return (await Policy.find(target ? { collegeId: target } : { collegeId: null }).lean()) as unknown as PolicyRow[];
 }
 
+/** Colleges without a snapshot whose own academics rows outrank the system rows (engine sorts college rows first). */
+async function cascadeCollegesWithAcademicsRows(snapshotted: string[]): Promise<string[]> {
+  const ids = ((await Policy.distinct('collegeId', { collegeId: { $ne: null }, module: { $in: ['academics', '*'] } })) as mongoose.Types.ObjectId[]).map(String);
+  return ids.filter((id) => !snapshotted.includes(id));
+}
+
 export async function planAll(): Promise<TargetPlan[]> {
   validateDefaults();
-  const targets: Array<string | null> = [null, ...(await snapshottedColleges())];
-  const plans: TargetPlan[] = [];
-  for (const t of targets) plans.push({ target: t, ops: planAcademicsPolicyMigration(await rowsOf(t), t) });
+  const snap = await snapshottedColleges();
+  const plans: TargetPlan[] = [{ target: null, ops: planAcademicsPolicyMigration(await rowsOf(null), null) }];
+  for (const t of snap) plans.push({ target: t, ops: planAcademicsPolicyMigration(await rowsOf(t), t, 'snapshot') });
+  for (const t of await cascadeCollegesWithAcademicsRows(snap)) plans.push({ target: t, ops: planAcademicsPolicyMigration(await rowsOf(t), t, 'cascade') });
   return plans;
 }
 
 async function invalidateAll(extra: string[] = []): Promise<number> {
   const colleges = new Set([...(await College.distinct('_id')).map(String), ...(await snapshottedColleges()), ...extra]);
   for (const c of colleges) await invalidatePolicies(c);
+  await invalidatePolicies('global'); // system rows are cached as rbac:global:<role> (engine.ts cacheId)
   await invalidateAllDefaults();
   return colleges.size;
 }
@@ -81,6 +90,14 @@ export function describePlans(plans: TargetPlan[]): string {
 
 export async function applyMigration(opts: { backupDir?: string; uri?: string } = {}): Promise<{ plans: TargetPlan[]; backupFile: string | null; changes: number }> {
   const plans = await planAll();
+  const duplicateConflicts = plans.flatMap((p) =>
+    p.ops.filter((o): o is Extract<PlanOp, { type: 'conflict' }> => o.type === 'conflict' && !!o.duplicate),
+  );
+  if (duplicateConflicts.length > 0) {
+    throw new Error(
+      `[fix-academics-policies] refusing to apply: ${duplicateConflicts.length} duplicate policy key conflict(s) detected:\n${describePlans(plans)}`,
+    );
+  }
   const changes = plans.reduce((n, p) => n + p.ops.filter(isChange).length, 0);
   if (changes === 0) return { plans, backupFile: null, changes: 0 };
 
@@ -90,7 +107,7 @@ export async function applyMigration(opts: { backupDir?: string; uri?: string } 
   mkdirSync(dir, { recursive: true });
   const backupFile = join(dir, `academics-policies-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   const backup: Backup = { createdAt: new Date().toISOString(), uri: (opts.uri ?? '').replace(/\/\/[^@]*@/, '//***@'), before: before as unknown as Record<string, unknown>[], inserted: [] };
-  writeFileSync(backupFile, JSON.stringify(backup, null, 2)); // written before any change
+  writeFileSync(backupFile, EJSON.stringify(backup, undefined, 2, { relaxed: false })); // written before any change; EJSON keeps ObjectIds and dates exact
 
   for (const p of plans) {
     for (const o of p.ops) {
@@ -99,7 +116,7 @@ export async function applyMigration(opts: { backupDir?: string; uri?: string } 
       if (o.type === 'insert') {
         const doc = await Policy.create(o.doc);
         backup.inserted.push(String(doc._id));
-        writeFileSync(backupFile, JSON.stringify(backup, null, 2));
+        writeFileSync(backupFile, EJSON.stringify(backup, undefined, 2, { relaxed: false }));
       }
     }
   }
@@ -112,12 +129,11 @@ export async function applyMigration(opts: { backupDir?: string; uri?: string } 
 }
 
 export async function rollbackMigration(backupFile: string): Promise<{ removed: number; restored: number }> {
-  const backup = JSON.parse(readFileSync(backupFile, 'utf-8')) as Backup;
+  const backup = EJSON.parse(readFileSync(backupFile, 'utf-8'), { relaxed: false }) as Backup;
   const removed = (await Policy.deleteMany({ _id: { $in: backup.inserted.map((id) => new mongoose.Types.ObjectId(id)) } })).deletedCount ?? 0;
   let restored = 0;
-  for (const raw of backup.before) {
-    const doc = { ...raw, _id: new mongoose.Types.ObjectId(String(raw._id)), ...(raw.collegeId ? { collegeId: new mongoose.Types.ObjectId(String(raw.collegeId)) } : {}) };
-    await Policy.collection.replaceOne({ _id: doc._id }, doc as never, { upsert: true });
+  for (const doc of backup.before) {
+    await Policy.collection.replaceOne({ _id: doc._id as never }, doc as never, { upsert: true });
     restored += 1;
   }
   await invalidateAll();

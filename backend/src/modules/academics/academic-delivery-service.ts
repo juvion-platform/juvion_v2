@@ -30,7 +30,10 @@ import { AppError } from '../../middleware/errorHandler';
 import { attendanceCategory, courseAttendanceFor } from './attendance-formula';
 import { createAuditLog } from '../../shared/audit';
 import { computeGradesForSemester, computeSemesterResults as computeSemesterResultsAuthoritative } from './service';
-import { assertStudentVisible, isSelfScoped, lockedStudentIds, overrideReason } from './result-visibility';
+import {
+  assertStudentVisible, isSelfScoped, lockedStudentIds, overrideReason,
+  reopenBoardReviewResults, scopedStudentIds, assertStudentsInScope, intersectStudentIds,
+} from './result-visibility';
 import type { AuthScope } from '../../shared/rbac/types';
 import { paginate as _paginate } from '../../shared/pagination';
 import * as feePinService from '../finance/fee-pin-service';
@@ -601,7 +604,9 @@ export async function bulkEnterExternalMarks(
   data: { examScheduleId: string; marks: Array<{ studentId: string; marksObtained: number }> },
   performedBy: string,
   actorUserId?: string,
+  authScope?: AuthScope,
 ) {
+  await assertStudentsInScope(collegeId, data.marks.map((m) => m.studentId), authScope);
   const schedule = await ExamSchedule.findOne({ _id: data.examScheduleId, collegeId }).lean();
   if (!schedule) throw new AppError(404, 'Exam schedule not found');
 
@@ -639,6 +644,15 @@ export async function bulkEnterExternalMarks(
     performedBy,
   });
 
+  if (schedule.examType === 'regular' && created.length > 0) {
+    await reopenBoardReviewResults(
+      collegeId,
+      created.map((studentId) => ({ studentId, semesterId: schedule.semesterId })),
+      performedBy,
+      'bulk external marks entered',
+    );
+  }
+
   return { entered: created.length, skippedLocked };
 }
 
@@ -656,11 +670,15 @@ export async function computeSemesterResults(
   collegeId: string,
   data: { semesterId: string; programmeId: string },
   performedBy: string,
+  authScope?: AuthScope,
 ) {
   // 012 — one computation: this route keeps its programme filter and response
   // shape but delegates to service.ts (its own 40/60 S–F scale and cgpa = sgpa are gone).
   const programmeStudents = await Student.find({ collegeId, programmeId: data.programmeId, status: 'active' }).select('_id').lean();
-  const studentIds = programmeStudents.map((st) => String(st._id));
+  const studentIds = intersectStudentIds(
+    programmeStudents.map((st) => String(st._id)),
+    await scopedStudentIds(collegeId, authScope),
+  ) ?? [];
   const grades = await computeGradesForSemester(collegeId, data.semesterId, performedBy, { studentIds });
   let results: Awaited<ReturnType<typeof computeSemesterResultsAuthoritative>> = { skippedLocked: [], incomplete: [], processed: 0, results: [] };
   try {
@@ -743,20 +761,27 @@ export async function promoteStudents(
   collegeId: string,
   data: { semesterId: string; programmeId: string },
   performedBy: string,
+  authScope?: AuthScope,
 ) {
+  // 012 — promotion (and the fee pins it writes) acts on official results only;
+  // results still computed or in review are counted and reported, never acted on.
   const results = await SemesterResult.find({
     collegeId,
     semesterId: data.semesterId,
-    status: { $in: ['computed', 'published'] },
+    status: 'published',
   }).lean();
 
-  // Filter by programme
+  // Filter by programme (and caller's department/assigned scope if narrowed)
   const programmeStudents = await Student.find({
     collegeId,
     programmeId: data.programmeId,
     status: 'active',
   }).select('_id').lean();
-  const programmeStudentIds = new Set(programmeStudents.map(s => String(s._id)));
+  const scopedIds = intersectStudentIds(
+    programmeStudents.map((s) => String(s._id)),
+    await scopedStudentIds(collegeId, authScope),
+  ) ?? [];
+  const programmeStudentIds = new Set(scopedIds);
 
   // Derive the academic year from the semester being promoted. If the
   // semester record is missing, we fall back to `undefined` — the pin
@@ -872,7 +897,13 @@ export async function promoteStudents(
     performedBy,
   });
 
-  return { promoted, detained, yearBack, deferredPins };
+  const skippedUnpublished = await SemesterResult.countDocuments({
+    collegeId,
+    semesterId: data.semesterId,
+    status: { $ne: 'published' },
+    studentId: { $in: [...programmeStudentIds] },
+  });
+  return { promoted, detained, yearBack, deferredPins, skippedUnpublished };
 }
 
 /**
@@ -1473,6 +1504,8 @@ export async function getStudentAcademicSummary(
     collegeId,
     studentId,
     currentStatus: { $ne: 'cleared' },
+    // 012 — self scope: only backlogs of published semesters are official.
+    ...(isSelfScoped(authScope) ? { semesterId: { $in: semesterResults.map((r) => r.semesterId) } } : {}),
   });
 
   for (const r of semesterResults) {

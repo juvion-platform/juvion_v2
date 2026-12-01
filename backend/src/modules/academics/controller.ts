@@ -3,6 +3,7 @@ import { AuthRequest } from '../../middleware/authenticate';
 import { AppError } from '../../middleware/errorHandler';
 import * as svc from './service';
 import * as deliveryService from './academic-delivery-service';
+import { assertStudentVisible } from './result-visibility';
 
 const who = (req: AuthRequest) => req.user?.name || 'System';
 /** 012 — ids for ObjectId actor fields (`who()` is a display name and fails the cast). */
@@ -312,11 +313,15 @@ export async function deleteAttendanceSession(req: AuthRequest, res: Response, n
 
 // ═══ Phase 4: Attendance Records ═══════════════════════════
 export async function getCourseOfferingRoster(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.getCourseOfferingRoster(req.collegeId!, req.params.id as string)); } catch (e) { next(e); }
+  try { res.json(await svc.getCourseOfferingRoster(req.collegeId!, req.params.id as string, req.authScope)); } catch (e) { next(e); }
 }
 
 export async function listAttendanceRecords(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.listAttendanceRecords(req.collegeId!, req.params.sessionId as string)); } catch (e) { next(e); }
+  try {
+    const sessionId = (req.query.sessionId ?? req.params.sessionId) as string | undefined;
+    if (!sessionId) throw new AppError(400, 'sessionId is required');
+    res.json(await svc.listAttendanceRecords(req.collegeId!, sessionId, req.authScope));
+  } catch (e) { next(e); }
 }
 export async function createAttendanceRecord(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.status(201).json(await svc.createAttendanceRecord(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
@@ -352,7 +357,13 @@ export async function deleteInternalAssessment(req: AuthRequest, res: Response, 
 
 // ═══ Phase 5: Internal Marks ═══════════════════════════════
 export async function listInternalMarks(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.listInternalMarks(req.collegeId!, req.params.assessmentId as string)); } catch (e) { next(e); }
+  try {
+    // 012 — the route has no :assessmentId, so this always read undefined and returned every
+    // mark in the college. Read the query the portal sends, require it, pin self scope.
+    const assessmentId = (req.query.assessmentId ?? req.params.assessmentId) as string | undefined;
+    if (!assessmentId) throw new AppError(400, 'assessmentId is required');
+    res.json(await svc.listInternalMarks(req.collegeId!, assessmentId, req.authScope));
+  } catch (e) { next(e); }
 }
 export async function createInternalMark(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.status(201).json(await svc.createInternalMark(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
@@ -709,8 +720,9 @@ export async function deleteAssignment(req: AuthRequest, res: Response, next: Ne
 
 export async function listSubmissions(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const { assignmentId } = req.query as any;
-    res.json(await svc.listSubmissions(req.collegeId!, assignmentId));
+    const { assignmentId } = req.query as { assignmentId?: string };
+    if (!assignmentId) throw new AppError(400, 'assignmentId is required');
+    res.json(await svc.listSubmissions(req.collegeId!, assignmentId, req.authScope));
   } catch (e) { next(e); }
 }
 export async function getSubmission(req: AuthRequest, res: Response, next: NextFunction) {
@@ -754,8 +766,9 @@ export async function deleteQuiz(req: AuthRequest, res: Response, next: NextFunc
 
 export async function listQuizAttempts(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const { quizId } = req.query as any;
-    res.json(await svc.listQuizAttempts(req.collegeId!, quizId));
+    const { quizId } = req.query as { quizId?: string };
+    if (!quizId) throw new AppError(400, 'quizId is required');
+    res.json(await svc.listQuizAttempts(req.collegeId!, quizId, req.authScope));
   } catch (e) { next(e); }
 }
 export async function getQuizAttempt(req: AuthRequest, res: Response, next: NextFunction) {
@@ -794,6 +807,7 @@ export async function checkHallTicketEligibility(req: AuthRequest, res: Response
   try {
     const { studentId, semesterId } = req.query as { studentId: string; semesterId: string };
     if (!studentId || !semesterId) throw new AppError(400, 'studentId and semesterId are required');
+    await assertStudentVisible(req.collegeId!, studentId, req.authScope);
     const result = await svc.checkHallTicketEligibility(req.collegeId!, studentId, semesterId);
     res.json(result);
   } catch (e) { next(e); }
@@ -802,7 +816,7 @@ export async function checkHallTicketEligibility(req: AuthRequest, res: Response
 export async function checkBulkEligibility(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId } = req.body;
-    const result = await svc.checkBulkEligibility(req.collegeId!, semesterId, who(req));
+    const result = await svc.checkBulkEligibility(req.collegeId!, semesterId, who(req), req.authScope);
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -812,6 +826,7 @@ export async function checkBulkEligibility(req: AuthRequest, res: Response, next
 export async function generateExamFeeInvoice(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { studentId, semesterId, examType, feeAmount } = req.body;
+    await assertStudentVisible(req.collegeId!, String(studentId ?? ''), req.authScope);
     const result = await svc.generateExamFeeInvoice(req.collegeId!, studentId, semesterId, examType, feeAmount, who(req));
     res.status(201).json(result);
   } catch (e) { next(e); }
@@ -854,7 +869,7 @@ export async function deleteInvigilationRoster(req: AuthRequest, res: Response, 
 export async function generateHallTickets(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId, examType } = req.body;
-    const result = await svc.generateHallTickets(req.collegeId!, semesterId, examType, who(req));
+    const result = await svc.generateHallTickets(req.collegeId!, semesterId, examType, who(req), req.authScope);
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -875,7 +890,7 @@ export async function getHallTicket(req: AuthRequest, res: Response, next: NextF
 export async function bulkEnterExternalMarks(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId, courseId, examType, marks } = req.body;
-    const result = await svc.bulkEnterExternalMarks(req.collegeId!, semesterId, courseId, examType, marks, who(req), actorUser(req));
+    const result = await svc.bulkEnterExternalMarks(req.collegeId!, semesterId, courseId, examType, marks, who(req), actorUser(req), req.authScope);
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -883,7 +898,7 @@ export async function bulkEnterExternalMarks(req: AuthRequest, res: Response, ne
 export async function validateExternalMarks(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId, courseId } = req.body;
-    const result = await svc.validateExternalMarks(req.collegeId!, semesterId, courseId, who(req), actorUser(req));
+    const result = await svc.validateExternalMarks(req.collegeId!, semesterId, courseId, who(req), actorUser(req), req.authScope);
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -893,7 +908,7 @@ export async function validateExternalMarks(req: AuthRequest, res: Response, nex
 export async function computeGradesForSemester(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId } = req.body;
-    const result = await svc.computeGradesForSemester(req.collegeId!, semesterId, who(req));
+    const result = await svc.computeGradesForSemester(req.collegeId!, semesterId, who(req), { authScope: req.authScope });
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -903,7 +918,7 @@ export async function computeGradesForSemester(req: AuthRequest, res: Response, 
 export async function computeSemesterResults(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId } = req.body;
-    const result = await svc.computeSemesterResults(req.collegeId!, semesterId, who(req));
+    const result = await svc.computeSemesterResults(req.collegeId!, semesterId, who(req), { authScope: req.authScope });
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -913,7 +928,7 @@ export async function computeSemesterResults(req: AuthRequest, res: Response, ne
 export async function transitionResultStatus(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId, targetStatus, boardDecision } = req.body;
-    const result = await svc.transitionResultStatus(req.collegeId!, semesterId, targetStatus, who(req), boardDecision, { role: req.user?.role, reason: req.body.reason });
+    const result = await svc.transitionResultStatus(req.collegeId!, semesterId, targetStatus, who(req), boardDecision, { role: req.user?.role, reason: req.body.reason }, req.authScope);
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -928,7 +943,7 @@ export async function listRevaluationRequests(req: AuthRequest, res: Response, n
 }
 
 export async function getRevaluationRequest(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.getRevaluationRequest(req.collegeId!, req.params.id as string)); } catch (e) { next(e); }
+  try { res.json(await svc.getRevaluationRequest(req.collegeId!, req.params.id as string, req.authScope)); } catch (e) { next(e); }
 }
 
 export async function submitRevaluationRequest(req: AuthRequest, res: Response, next: NextFunction) {
@@ -956,7 +971,7 @@ export async function listBacklogs(req: AuthRequest, res: Response, next: NextFu
 }
 
 export async function getBacklog(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.getBacklog(req.collegeId!, req.params.id as string)); } catch (e) { next(e); }
+  try { res.json(await svc.getBacklog(req.collegeId!, req.params.id as string, req.authScope)); } catch (e) { next(e); }
 }
 
 export async function updateBacklog(req: AuthRequest, res: Response, next: NextFunction) {
@@ -971,7 +986,7 @@ export async function updateBacklog(req: AuthRequest, res: Response, next: NextF
 export async function scheduleSupplementaryExams(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId } = req.body;
-    const result = await svc.scheduleSupplementaryExams(req.collegeId!, semesterId, who(req));
+    const result = await svc.scheduleSupplementaryExams(req.collegeId!, semesterId, who(req), req.authScope);
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -991,7 +1006,7 @@ export async function clearBacklog(req: AuthRequest, res: Response, next: NextFu
 export async function determinePromotions(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { academicYearId, year } = req.body;
-    const result = await svc.determinePromotions(req.collegeId!, academicYearId, year, who(req));
+    const result = await svc.determinePromotions(req.collegeId!, academicYearId, year, who(req), req.authScope);
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -1081,7 +1096,7 @@ export async function generateRiskAlerts(req: AuthRequest, res: Response, next: 
 export async function transitionStudentStates(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId } = req.body;
-    const result = await svc.transitionStudentStates(req.collegeId!, semesterId, who(req));
+    const result = await svc.transitionStudentStates(req.collegeId!, semesterId, who(req), req.authScope);
     res.json(result);
   } catch (e) { next(e); }
 }
@@ -1090,7 +1105,7 @@ export async function transitionStudentStates(req: AuthRequest, res: Response, n
 export async function appendAcademicHistory(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { semesterId } = req.body;
-    const result = await svc.appendAcademicHistory(req.collegeId!, semesterId, who(req));
+    const result = await svc.appendAcademicHistory(req.collegeId!, semesterId, who(req), req.authScope);
     res.status(201).json(result);
   } catch (e) { next(e); }
 }
@@ -1099,6 +1114,7 @@ export async function appendAcademicHistory(req: AuthRequest, res: Response, nex
 export async function generateTranscript(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { studentId, transcriptType, semesterId } = req.body;
+    await assertStudentVisible(req.collegeId!, String(studentId ?? ''), req.authScope);
     const result = await svc.generateTranscript(req.collegeId!, studentId, transcriptType, semesterId, who(req), actorPerson(req));
     res.status(201).json(result);
   } catch (e) { next(e); }
@@ -1155,6 +1171,7 @@ export async function detectConflictsCtrl(req: AuthRequest, res: Response, next:
 export async function computeAttendanceSummaryCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { studentId, courseOfferingId } = req.body;
+    await assertStudentVisible(req.collegeId!, studentId, req.authScope);
     res.json(await deliveryService.computeAttendanceSummary(req.collegeId!, studentId, courseOfferingId));
   } catch (e) { next(e); }
 }
@@ -1162,6 +1179,7 @@ export async function checkAttendanceThresholdCtrl(req: AuthRequest, res: Respon
   try {
     const { studentId, courseOfferingId, threshold } = req.query as any;
     if (!studentId || !courseOfferingId) return res.status(400).json({ error: 'studentId and courseOfferingId are required' });
+    await assertStudentVisible(req.collegeId!, studentId, req.authScope);
     res.json(await deliveryService.checkAttendanceThreshold(req.collegeId!, studentId, courseOfferingId, threshold ? +threshold : undefined));
   } catch (e) { next(e); }
 }
@@ -1183,18 +1201,18 @@ export async function computeBatchCIECtrl(req: AuthRequest, res: Response, next:
   } catch (e) { next(e); }
 }
 export async function bulkEnterExternalMarksCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.status(201).json(await deliveryService.bulkEnterExternalMarks(req.collegeId!, req.body, who(req), actorUser(req))); } catch (e) { next(e); }
+  try { res.status(201).json(await deliveryService.bulkEnterExternalMarks(req.collegeId!, req.body, who(req), actorUser(req), req.authScope)); } catch (e) { next(e); }
 }
 
 // ── Results & Promotion ────────────────────────────────────────────────
 export async function computeResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await deliveryService.computeSemesterResults(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
+  try { res.json(await deliveryService.computeSemesterResults(req.collegeId!, req.body, who(req), req.authScope)); } catch (e) { next(e); }
 }
 export async function publishResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.json(await deliveryService.publishResults(req.collegeId!, req.body, who(req), { role: req.user?.role, reason: req.body.reason })); } catch (e) { next(e); }
 }
 export async function promoteStudentsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await deliveryService.promoteStudents(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
+  try { res.json(await deliveryService.promoteStudents(req.collegeId!, req.body, who(req), req.authScope)); } catch (e) { next(e); }
 }
 export async function registerBacklogCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.status(201).json(await deliveryService.registerBacklog(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
@@ -1204,6 +1222,7 @@ export async function registerBacklogCtrl(req: AuthRequest, res: Response, next:
 export async function checkHallTicketEligibilityCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { studentId, semesterId } = req.body;
+    await assertStudentVisible(req.collegeId!, String(studentId ?? ''), req.authScope);
     res.json(await deliveryService.checkHallTicketEligibility(req.collegeId!, studentId, semesterId));
   } catch (e) { next(e); }
 }

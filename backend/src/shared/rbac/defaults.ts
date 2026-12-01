@@ -32,6 +32,14 @@ export const DEFAULT_POLICIES: Omit<PolicyDoc, '_id'>[] = [
   { role: 'hod', module: 'academics', action: 'approve', effect: 'deny', priority: 800, isActive: true, description: 'HOD: may not approve or publish examination results' },
   { role: 'staff', personaType: 'ST-ACOPS-AC', module: 'academics', action: 'approve', effect: 'deny', priority: 750, isActive: true, description: 'Academic Coordinator: may not approve or publish examination results' },
   { role: 'staff', personaType: 'ST-ACOPS', module: 'academics', action: 'approve', effect: 'deny', priority: 750, isActive: true, description: 'Academic Operations Lead: may not approve or publish examination results' },
+  // 012 — explicit, so no later wildcard or snapshot conflict lets the Exam Controller self-approve.
+  { role: 'staff', personaType: 'ST-EXAM', module: 'academics', action: 'approve', effect: 'deny', priority: 750, isActive: true, description: 'Exam controller: submits results; approval and publication belong to the principal' },
+  // 012 — CC and CR inherit ST-ACOPS academics:* through parentCode; their own rows describe
+  // narrower jobs (CC: course offerings/lesson plans/assessments; CR: read-only), so say so.
+  { role: 'staff', personaType: 'ST-ACOPS-CC', module: 'academics', action: 'delete', effect: 'deny', priority: 750, isActive: true, description: 'Course Coordinator: no academics deletes (not inherited from ST-ACOPS)' },
+  { role: 'staff', personaType: 'ST-ACOPS-CR', module: 'academics', action: 'create', effect: 'deny', priority: 750, isActive: true, description: 'Classroom Coordinator: read-only academics (not inherited from ST-ACOPS)' },
+  { role: 'staff', personaType: 'ST-ACOPS-CR', module: 'academics', action: 'update', effect: 'deny', priority: 750, isActive: true, description: 'Classroom Coordinator: read-only academics (not inherited from ST-ACOPS)' },
+  { role: 'staff', personaType: 'ST-ACOPS-CR', module: 'academics', action: 'delete', effect: 'deny', priority: 750, isActive: true, description: 'Classroom Coordinator: read-only academics (not inherited from ST-ACOPS)' },
   // ── hod: department-scoped academics + read people/hr/student-dev ──
   { role: 'hod', module: 'academics', action: '*', effect: 'allow', priority: 800, isActive: true, scope: { departmentOnly: true }, description: 'HOD: full academics in own department' },
   { role: 'hod', module: 'people', action: 'read', effect: 'allow', priority: 800, isActive: true, scope: { departmentOnly: true, sensitivity: ['people.identity', 'people.aadhaar:masked'] }, description: 'HOD: read people in own department (masked Aadhaar)' },
