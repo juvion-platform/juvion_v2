@@ -13,7 +13,7 @@ start.
 | `backend/src/modules/academics/routes.ts` | Delete the second registrations of `POST /condonation-requests`, `POST /internal-assessments/compute-cie`, `POST /external-marks/validate`, `PUT /backlogs/:id/clear`, `POST /revaluation-requests`, `POST /hall-tickets/generate`. Drop the now-unused validation imports. |
 | `backend/src/modules/academics/controller.ts` | Delete the wrappers only those routes used: `submitCondonationCtrl`, `computeCIECtrl`, `validateExternalMarksCtrl`, `clearBacklogCtrl`, `submitRevaluationCtrl`, `generateHallTicketsCtrl`. |
 | `backend/src/modules/academics/academic-delivery-service.ts` | Delete the service functions that become unreferenced (`submitCondonationRequest`, `validateExternalMarks`, `clearBacklog`, `submitRevaluationRequest`, `generateHallTickets`), after a repository-wide reference check. `computeSemesterResults` delegates to `service.ts` (§1.5); `publishResults` publishes only `approved` rows of the requested programme. `computeCIE` stays (used by `computeBatchCIE`). |
-| `backend/src/modules/academics/__tests__/routes-registry.test.ts` (new) | Walks `router.stack`. (a) No duplicate method + path except the pinned non-exam list. (b) Every route carries an `authorize` middleware for `academics` with a sub-domain, except the four `/class-exceptions` routes, which run their own per-slot check. |
+| `backend/src/modules/academics/__tests__/routes-registry.test.ts` (new) | Walks `router.stack`. (a) No duplicate method + path except the pinned non-exam list. (b) Every route carries an `authorize` middleware for `academics` with a sub-domain, except the two `/class-exceptions` write routes, which run their own per-slot check. |
 
 ### 1.2 Sub-domain enforcement (Story 2)
 
@@ -27,7 +27,7 @@ by `sub-domains.test.ts`). Academics gains: `structure`, `timetable`, `calendar`
 |---|---|
 | `structure` | stats, regulations, programmes, departments, branches, batches, sections (+form, lab-batches), academic-years, semesters, courses, curriculum (+instantiate), enrollments (+count), elective-allocations (+optimize, finalize), students/transition-states, students/append-history |
 | `course-offerings` | offerings CRUD, delivery-overview, roster, assign-faculty, delivery-progress |
-| `timetable` | timetables, timetable-slots, substitute, conflicts |
+| `timetable` | timetables, timetable-slots, substitute, conflicts, class-exceptions reads (the two class-exception writes run their own per-slot check) |
 | `calendar` | academic-calendar (+publish) |
 | `attendance` | attendance-sessions, attendance-records (+bulk), attendance-summary (+refresh), attendance-alerts (+generate), attendance/compute-summary, attendance/check-threshold, students/:id/attendance-report, dashboards/attendance-analytics, risk-alerts/generate, POST condonation-requests |
 | `internal-assessments` | internal-assessments CRUD, compute-cie, compute-batch-cie |
@@ -36,7 +36,7 @@ by `sub-domains.test.ts`). Academics gains: `structure`, `timetable`, `calendar`
 | `feedback` | course-feedback |
 | `coursework` | assignments, submissions (+grade), quizzes, quiz-attempts |
 | `obe` | course-outcomes, program-outcomes, obe/*, compliance/evidence-feed |
-| `exams` | exam-registrations (+check-eligibility), exam-schedules (+seating-plan, invigilation), eligibility/*, exam-fees/generate, seating-plans, invigilation-rosters, hall-tickets, condonation list/get/review, supplementary-exams/schedule, exam-calendar, exam-config/* |
+| `exams` | exam-registrations (+check-eligibility), exam-schedules (+seating-plan, invigilation), eligibility/*, exam-fees/generate, seating-plans, invigilation-rosters, hall-tickets, condonation list/get/review/resolve, supplementary-exams/schedule, exam-calendar, exam-config/* (reads also refuse self-scoped callers) |
 | `evaluation` | external-marks CRUD, bulk-enter, bulk, validate |
 | `results` | grade-cards, semester-results (+compute, transition), grades/compute, results/compute, results/publish, results/promote, revaluation-requests, backlogs, promotions, transcripts/generate, notifications/dispatch, jntu/*, students/:id/academic-summary, dashboards/academic-performance |
 
@@ -58,7 +58,9 @@ in `routes.ts` before `authorize`. `POST /results/publish` uses `approve`.
 | staff ST-EXAM · academics · `*` (exams,results) | one row | removed, replaced by `create`, `update`, `delete` on `exams,evaluation,results` (no `approve`) |
 | principal (L-PRIN and role-only) · academics · approve | — | allow, `results` |
 | hod · academics · approve | — | **deny** (HOD keeps `*` in department) |
-| staff ST-ACOPS-AC / ST-ACOPS · academics · approve | — | **deny** |
+| staff ST-ACOPS-AC / ST-ACOPS / ST-EXAM · academics · approve | — | **deny** |
+| staff ST-ACOPS-CC · academics · delete | — | **deny** (keeps scoped create/update) |
+| staff ST-ACOPS-CR · academics · create/update/delete | — | **deny** (read-only academics) |
 
 Admin and super admin keep `*:*`. `transitionResultStatus` and `publishResults` require a `reason`
 (10–500 characters) when the actor's role is `admin` or `super_admin`, and record
@@ -72,13 +74,14 @@ Admin and super admin keep `*:*`. `transitionResultStatus` and `publishResults` 
 - **Targets.** The system rows (`collegeId: null`) and every college that has `createdBy: 'snapshot'`
   rows. Colleges without a snapshot read the system rows and need nothing more.
 - **Per target, the planner emits operations.**
-  1. `faculty|·|academics|create|update`: if `scope.subDomain` equals the old value, update it to
+  1. Group rows by natural key; any duplicate key in `academics` or `*` is reported as a duplicate conflict, and `applyMigration` refuses to apply any changes if duplicate keys exist (zero partial/destructive writes).
+  2. `faculty|·|academics|create|update`: if `scope.subDomain` equals the old value, update it to
      the new value. If it already equals the new value, no-op. Otherwise, report a conflict and
      skip.
-  2. `staff|ST-EXAM|academics|*`: if it equals the old row, insert the three named rows
+  3. `staff|ST-EXAM|academics|*`: if it equals the old row, insert the three named rows
      (inheriting `priority`, `isActive`, effect) and delete the wildcard. If it differs, conflict.
      If it is absent and the named rows exist, no-op.
-  3. Insert the principal approve rows and the three deny rows where their key is missing.
+  4. Insert the principal approve rows and the deny rows (`hod`, `ST-ACOPS-AC`, `ST-ACOPS`, `ST-EXAM`, `ST-ACOPS-CC delete`, `ST-ACOPS-CR create/update/delete`) where their key is missing (report effect/inactive mismatch as conflict).
 - **Safety.** Refuse a URI whose host is not `localhost`, `127.0.0.1` or `::1` without
   `--allow-remote`. Dry run unless `--apply`. With `--apply`, write
   `<backup-dir>/academics-policies-<timestamp>.json` (default: OS temp dir) holding every
@@ -105,12 +108,12 @@ New `backend/src/modules/academics/result-visibility.ts`:
 - `assertStudentVisible(collegeId, studentId, scope)` checks `Student` with `applyAuthScope`
   (`departmentField: 'branchId'`, `selfField: 'personId'`, assigned students) and throws 404.
 
-Call sites in `service.ts`: `listGradeCards`, `listSemesterResults` (`status: 'published'`),
+Call sites in `service.ts`: `listInternalMarks` (requires `?assessmentId`, `scopeViaStudents`), `listExternalMarks` (`examType: 'regular'` only + `restrictToPublished` for self scope), `listGradeCards`, `listSemesterResults` (`status: 'published'`),
 `listHallTickets` (`status: 'issued'`), `getHallTicket` (404 when not issued for self scope),
-`listBacklogs`, `listRevaluationRequests`, `getAcademicPerformanceDashboard` (published only,
-department narrowing, 403 for self scope), `generateTranscript` (published only). Call sites in
-`academic-delivery-service.ts`: `getStudentAcademicSummary` and `getStudentAttendanceReport`
-receive `authScope`. Controllers pass `req.authScope` where they did not.
+`listBacklogs`, `getBacklog`, `listRevaluationRequests`, `getRevaluationRequest`, `getAcademicPerformanceDashboard` (published only,
+department narrowing, 403 for self scope), `generateTranscript` (published only), `checkHallTicketEligibility`, `checkBulkEligibility`. Call sites in
+`academic-delivery-service.ts`: `getStudentAcademicSummary` (including published-only backlog count), `getStudentAttendanceReport`, `computeAttendanceSummary`, `checkAttendanceThreshold`, `checkHallTicketEligibility`
+receive `authScope` / `assertStudentVisible`. Controllers pass `req.authScope` where they did not, and `/exam-config/*` reads enforce `staffOnly`.
 
 ### 1.5 Official results (Story 5) and grading fixes (Story 6)
 
@@ -145,11 +148,14 @@ receive `authScope`. Controllers pass `req.authScope` where they did not.
 | Rule | Interim behaviour | Owner phase |
 |---|---|---|
 | Absent | grade `AB`, 0 points, result `absent`, backlog | 5 (policy-driven) |
-| Lock boundary | `approved` and `published` results are locked; `board_review` can still be recomputed (it reverts to `computed`) | 5 (correction workflow) |
+| Lock boundary | `approved` and `published` results are locked (409); `board_review` reopens to `computed` on grade/regular-mark/revaluation changes (audited) | 5 (correction workflow) |
 | Default grade scale | existing `DEFAULT_GRADING_SCALE` and passing criteria remain the fallback when a regulation has none | 1/5 (ExamPolicy) |
-| Supplementary / improvement | marks with `examType` ≠ regular are not used by computation | 6 |
+| Supplementary / improvement | marks with `examType` ≠ regular are not used by computation and are hidden from self-scoped callers until session-aware publication | 6 |
 | Faculty on any offering | faculty may mark any offering (no assignment check) | 4 (row scope) |
 | Staff read of unpublished | all academics readers see draft results | 4/5 (evaluator and department scope) |
+| Department scope on bulk ops | HOD / narrowed staff are restricted to their department's / assigned students across bulk mark entry, validation, grade/result compute, transitions, eligibility, hall tickets, supplementary scheduling and promotions | 5 (department verification stage adds full workflow UI) |
+| Revaluation on a locked mark | `marks_increased` refuses 409 when locked (`approved`/`published`), computes pass/fail from `maxMarks`, audits `ExternalMark`, and reopens `board_review` when unlocked | 6 (revaluation through the correction path) |
+| Promotion | acts on `published` results only (fixed in Phase 0) | — |
 
 ## 2. Failed-credit formula (P4, demo policy)
 
@@ -180,6 +186,13 @@ denominator.
 | 7 | Documents (grade card, memo, transcript, certificates), issuance register, governance reports | Certificates & Documents, Reports | 5 |
 | 8 | — | — | all |
 
+## 3.1 Grade-scale precedence (Phase 1/5)
+
+One source per computation, in this order: the session's `ExamPolicy` version (which references a
+`GradeTemplate` snapshot) → the regulation's `gradingScale` (legacy, read-only fallback) → the code
+default (development only, logged). `GradeTemplate` alone never drives a computation; it is
+reached only through a policy version.
+
 ## 4. Migrations planned for later phases
 
 Every one follows the §1.3 safety pattern. Indexes are created before old ones are dropped. A
@@ -189,4 +202,6 @@ conflict halts the migration and is reported, never deleted.
 |---|---|
 | 1 | Backfill "Legacy" `ExamSession` per (college, semester, examType) and set `examSessionId` on existing rows |
 | 2–3 | Replace `HallTicket` unique (student, semester) with (student, session); add unique (student, courseOffering, session) on `ExamRegistration` |
-| 4–5 | Unique (student, course, session) on `ExternalMark` and `GradeCard` |
+| 4–5 | Unique (student, course, session) on `ExternalMark` and `GradeCard`, each preceded by a duplicate report that halts the migration |
+| 1–2 | `ExamSchedule.status` gains `draft`; the Juvi reader keeps `status: 'scheduled'` and additionally filters to the student's own registration once registrations are session-aware (supplementary exams must not reach every enrolled student) |
+| 5–6 | `SemesterResult` unique (student, semester) becomes (student, semester, session/version); `Backlog` (student, course) and `RevaluationRequest` (student, course, semester) gain the session/attempt key |

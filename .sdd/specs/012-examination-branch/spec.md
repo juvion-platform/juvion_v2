@@ -172,8 +172,10 @@ correction.
 
 ### Story 7 — Examination Branch shell and dashboard (Phase 1)
 
-- **AC7.1** The sidebar shows "Examination Branch" to users holding academics read (exams or
-  results). Its child pages are gated by sub-domain permissions.
+- **AC7.1** The sidebar shows "Examination Branch" only to users who can write or approve on
+  `exams`, `evaluation` or `results` (or hold module-wide academics write); plain academics readers
+  (faculty, students, parents, Registrar, TPO, IQAC) do not see it. Child pages are gated by
+  sub-domain permissions. (GATE 2 architecture M3.)
 - **AC7.2** The dashboard figures come from live queries (sessions, registrations, eligibility,
   fees, hall tickets, marks, approvals, revaluations) filtered by year, programme, department,
   semester and session. No hard-coded figures.
