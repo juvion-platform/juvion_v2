@@ -26,6 +26,12 @@ export const DEFAULT_POLICIES: Omit<PolicyDoc, '_id'>[] = [
   { role: 'principal', personaType: 'L-PRIN', module: 'finance', action: 'approve', effect: 'allow', priority: 900, isActive: true, description: 'Principal: approve finance actions' },
   { role: 'principal', module: 'finance', action: 'approve', effect: 'allow', priority: 900, isActive: true, description: 'Principal: approve finance actions' },
 
+  // 012 — result approval and publication: principal only (admin/super_admin via *:* with an audited reason).
+  { role: 'principal', personaType: 'L-PRIN', module: 'academics', action: 'approve', effect: 'allow', priority: 900, isActive: true, scope: { subDomain: 'results' }, description: 'Principal: approve and publish examination results' },
+  { role: 'principal', module: 'academics', action: 'approve', effect: 'allow', priority: 900, isActive: true, scope: { subDomain: 'results' }, description: 'Principal: approve and publish examination results' },
+  { role: 'hod', module: 'academics', action: 'approve', effect: 'deny', priority: 800, isActive: true, description: 'HOD: may not approve or publish examination results' },
+  { role: 'staff', personaType: 'ST-ACOPS-AC', module: 'academics', action: 'approve', effect: 'deny', priority: 750, isActive: true, description: 'Academic Coordinator: may not approve or publish examination results' },
+  { role: 'staff', personaType: 'ST-ACOPS', module: 'academics', action: 'approve', effect: 'deny', priority: 750, isActive: true, description: 'Academic Operations Lead: may not approve or publish examination results' },
   // ── hod: department-scoped academics + read people/hr/student-dev ──
   { role: 'hod', module: 'academics', action: '*', effect: 'allow', priority: 800, isActive: true, scope: { departmentOnly: true }, description: 'HOD: full academics in own department' },
   { role: 'hod', module: 'people', action: 'read', effect: 'allow', priority: 800, isActive: true, scope: { departmentOnly: true, sensitivity: ['people.identity', 'people.aadhaar:masked'] }, description: 'HOD: read people in own department (masked Aadhaar)' },
@@ -36,8 +42,8 @@ export const DEFAULT_POLICIES: Omit<PolicyDoc, '_id'>[] = [
 
   // ── faculty: attendance, marks, lesson plans + read academics/people ──
   { role: 'faculty', module: 'academics', action: 'read', effect: 'allow', priority: 700, isActive: true, description: 'Faculty: read academics' },
-  { role: 'faculty', module: 'academics', action: 'create', effect: 'allow', priority: 700, isActive: true, scope: { subDomain: 'attendance,marks,lesson-plans,feedback' }, description: 'Faculty: create attendance/marks/lesson-plans' },
-  { role: 'faculty', module: 'academics', action: 'update', effect: 'allow', priority: 700, isActive: true, scope: { subDomain: 'attendance,marks,lesson-plans,feedback' }, description: 'Faculty: update attendance/marks/lesson-plans' },
+  { role: 'faculty', module: 'academics', action: 'create', effect: 'allow', priority: 700, isActive: true, scope: { subDomain: 'attendance,marks,internal-assessments,lesson-plans,feedback,coursework' }, description: 'Faculty: create attendance/marks/lesson-plans' },
+  { role: 'faculty', module: 'academics', action: 'update', effect: 'allow', priority: 700, isActive: true, scope: { subDomain: 'attendance,marks,internal-assessments,lesson-plans,feedback,coursework' }, description: 'Faculty: update attendance/marks/lesson-plans' },
   { role: 'faculty', module: 'people', action: 'read', effect: 'allow', priority: 700, isActive: true, scope: { assignedVia: ['mentees', 'sections'], sensitivity: ['people.identity', 'people.aadhaar:masked'] }, description: 'Faculty: read mentees and section students (masked Aadhaar)' },
   { role: 'faculty', module: 'student-dev', action: 'read', effect: 'allow', priority: 700, isActive: true, description: 'Faculty: read student dev' },
   { role: 'faculty', module: 'governance', action: 'read', effect: 'allow', priority: 700, isActive: true, scope: { departmentOnly: true }, description: 'Faculty: read governance reports for own department' },
@@ -77,7 +83,10 @@ export const DEFAULT_POLICIES: Omit<PolicyDoc, '_id'>[] = [
   { role: 'staff', personaType: 'ST-TPO', module: 'academics', action: 'read', effect: 'allow', priority: 750, isActive: true, description: 'TPO: read academics for placement eligibility' },
 
   // Exam Controller (ST-EXAM)
-  { role: 'staff', personaType: 'ST-EXAM', module: 'academics', action: '*', effect: 'allow', priority: 750, isActive: true, scope: { subDomain: 'exams,results' }, description: 'Exam controller: exams and results' },
+  // 012 — no `*`: ST-EXAM computes and submits results; approval and publication (`approve`) belong to the principal.
+  { role: 'staff', personaType: 'ST-EXAM', module: 'academics', action: 'create', effect: 'allow', priority: 750, isActive: true, scope: { subDomain: 'exams,evaluation,results' }, description: 'Exam controller: create exam, evaluation and result records' },
+  { role: 'staff', personaType: 'ST-EXAM', module: 'academics', action: 'update', effect: 'allow', priority: 750, isActive: true, scope: { subDomain: 'exams,evaluation,results' }, description: 'Exam controller: update exam, evaluation and result records' },
+  { role: 'staff', personaType: 'ST-EXAM', module: 'academics', action: 'delete', effect: 'allow', priority: 750, isActive: true, scope: { subDomain: 'exams,evaluation,results' }, description: 'Exam controller: delete exam, evaluation and result records' },
   { role: 'staff', personaType: 'ST-EXAM', module: 'academics', action: 'read', effect: 'allow', priority: 750, isActive: true, description: 'Exam controller: read academics' },
   { role: 'staff', personaType: 'ST-EXAM', module: 'people', action: 'read', effect: 'allow', priority: 750, isActive: true, scope: { sensitivity: ['people.identity', 'people.aadhaar:masked'] }, description: 'Exam controller: read students for exams (masked Aadhaar)' },
 

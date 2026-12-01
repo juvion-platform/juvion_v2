@@ -104,3 +104,53 @@ describe('authorize middleware', () => {
     expect(req.authScope.personId).toBe('person1');
   });
 });
+
+describe('authorize — 012 fail-closed sub-domains', () => {
+  let next: NextFunction;
+  const scoped = { effect: 'allow', priority: 700, scope: { subDomain: 'attendance,marks' } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    next = vi.fn();
+    process.env.RBAC_ENFORCE = 'true';
+    (resolveUserScope as ReturnType<typeof vi.fn>).mockResolvedValue({});
+  });
+
+  it('refuses a sub-domain-scoped policy on an academics route that declares none', async () => {
+    (evaluateAccess as ReturnType<typeof vi.fn>).mockResolvedValue(scoped);
+    const res = mockRes();
+    await authorize('academics', 'create')(mockReq(), res, next);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('allows the scoped policy on an academics route declaring one of its sub-domains', async () => {
+    (evaluateAccess as ReturnType<typeof vi.fn>).mockResolvedValue(scoped);
+    await authorize('academics', 'create', { subDomain: 'marks' })(mockReq(), mockRes(), next);
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('refuses the scoped policy on an academics route declaring another sub-domain', async () => {
+    (evaluateAccess as ReturnType<typeof vi.fn>).mockResolvedValue(scoped);
+    const res = mockRes();
+    await authorize('academics', 'create', { subDomain: 'results' })(mockReq(), res, next);
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  it('leaves an unscoped policy alone on any academics route', async () => {
+    (evaluateAccess as ReturnType<typeof vi.fn>).mockResolvedValue({ effect: 'allow', priority: 800 });
+    await authorize('academics', 'create')(mockReq(), mockRes(), next);
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('keeps the legacy fail-open behaviour in modules not yet fully annotated', async () => {
+    (evaluateAccess as ReturnType<typeof vi.fn>).mockResolvedValue({ effect: 'allow', priority: 750, scope: { subDomain: 'hostel,mess' } });
+    await authorize('welfare', 'create')(mockReq(), mockRes(), next);
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('tags the middleware with what the route declared', () => {
+    const mw = authorize('academics', 'approve', { subDomain: 'results' }) as unknown as { rbac: unknown };
+    expect(mw.rbac).toEqual({ module: 'academics', action: 'approve', subDomain: 'results' });
+  });
+});

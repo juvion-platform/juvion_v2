@@ -18,9 +18,6 @@ import { DEFAULT_POLICIES } from '../defaults';
 
 /** module:action pairs whose sub-domain restriction is NOT enforced yet. */
 const UNENFORCED = [
-  'academics:create',   // faculty attendance/marks/lesson-plans, ST-ACOPS-CC course-offerings
-  'academics:update',   // same
-  'academics:*',        // ST-EXAM exams,results
   'admissions:create',  // ST-ADM-TC inquiries,lead-interactions
   'admissions:update',  // ST-ADM-TC inquiries,lead-interactions
   'admissions:*',       // ST-ADM-AC inquiries,applicants,documents

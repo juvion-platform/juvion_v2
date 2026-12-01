@@ -13,13 +13,19 @@
   ],
   "academics": [
     "attendance",
+    "calendar",
     "course-offerings",
+    "coursework",
+    "evaluation",
     "exams",
     "feedback",
     "internal-assessments",
     "lesson-plans",
     "marks",
-    "results"
+    "obe",
+    "results",
+    "structure",
+    "timetable"
   ],
   "finance": [],
   "hr": [],
