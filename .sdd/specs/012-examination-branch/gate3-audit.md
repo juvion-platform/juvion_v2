@@ -26,3 +26,19 @@ Scope: Phase 0 (Stories 1–6, Tasks 0.1–0.10). **Result: PASS.**
 - Phase 0 implementation matches `spec.md` Stories 1–6 and `plan.md` §1 without unapproved scope creep.
 - Local MongoDB `juvion_v2` RBAC migration is already applied and idempotent (`0 change(s), 0 conflict(s)` on dry run; EJSON backups preserved in `C:\Users\Raghu Ram\juvion-migration-backups\`).
 - Phase 1 planning (`plan.md` §3) may proceed after Phase 0 regression checks pass and Phase 0 commits are pushed.
+
+---
+
+# GATE 3 — Phase 1 Audit (Stories 7 & 8)
+
+Date: 2026-12-01
+Scope: Phase 1 (`plan.md` §1b, Stories 7–8 `AC7.1`–`AC8.3`, Tasks `1.1`–`1.10`). **Result: PASS.**
+
+| Spec Story / AC | Plan Ref | Live Code Evidence (`file:line`) | Verification Test |
+|---|---|---|---|
+| S7 (AC7.1) `"Examination Branch"` sidebar & protected `/exams/*` routes | `plan.md` §1b.3 | `DashboardLayout.tsx:46-59, 88-106`; `examPermissions.ts:14-19`; `RequireExamBranchAccess.tsx:10-25`; `App.tsx:118`; `Exams.tsx:18-67`; `Academics.tsx:189-192, 223-224` | `DashboardLayout.test.ts` (20/20), `examBranchPhase1.test.ts` (1/1) |
+| S7 (AC7.2) Live filtered `GET /exams/dashboard`, readiness, upcoming exams, action items | `plan.md` §1b.2, §1b.3 | `exam-dashboard-service.ts:68-575`; `exam-dashboard-controller.ts`; `routes.ts:547`; `ExamOverviewPage.tsx` | `exam-phase1.test.ts` (admin + HOD dept isolation + student 403) |
+| S8 (AC8.1) `ExamSession` model, controlled lifecycle, duplicate/date/dept/dep guards | `plan.md` §1b.1, §1b.2 | `ExamSession.ts:24-98`; `exam-session-service.ts`; `exam-session-controller.ts`; `routes.ts:550-556`; `ExamSessionsPage.tsx` | `exam-phase1.test.ts`, `migrate-exam-sessions.test.ts` (3/3) |
+| S8 (AC8.2) `ExamPolicy` + immutable `ExamPolicyVersion` + `GradeTemplate` lock/snapshot | `plan.md` §1b.1, §1b.2 | `ExamPolicy.ts:104-275`; `exam-policy-service.ts`; `exam-policy-controller.ts`; `routes.ts:559-567`; `exam-config-service.ts:200-222`; `ExamPoliciesPage.tsx` | `exam-phase1.test.ts` (v1 publish, 409 lock, GT 409, v2 clone/supersede) |
+| S8 (AC8.3) Zod schemas & validated forms for all 7 exam-config entities (no raw JSON) | `plan.md` §1b.1, §1b.3 | `exam-config-validation.ts:36-352`; `exam-config-service.ts`; `routes.ts:570-610`; `ExamConfigurationPage.tsx`; `ExamConfigForms.tsx` | `exam-phase1.test.ts`, `routes-registry.test.ts` (3/3), admin-portal suite |
+| Data backfill & demo seed | `plan.md` §1b.4 | `migrate-exam-sessions.ts` (9 models optional `examSessionId`); `seed-exam-demo.ts` (`npm run seed:exam-demo`) | `migrate-exam-sessions.test.ts` (3/3), local dry-run + `--apply` + idempotency |

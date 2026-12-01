@@ -74,3 +74,33 @@ All Round 1 HIGHs and MEDIUMs were fixed, followed by independent Round 2 / Roun
 ## Pre-existing Defects Fixed During Phase 0
 - `who(req)` (display name) was passed into `ObjectId` actor fields (`enteredBy`, `validatedBy`, `issuedBy`, `generatedBy`), causing 500s on bulk mark entry, validation, transcripts, seating, and invigilation generation. Fixed to pass `actorUser(req)` (`ExternalMark`) and `actorPerson(req)` (`Transcript`, `SeatingPlan`, `InvigilationRoster`).
 - `GET /attendance-records`, `GET /submissions`, `GET /quiz-attempts`, `GET /internal-marks` lacked query-param enforcement and `scopeViaStudents`, exposing college-wide student records. Fixed with required query IDs (400) + `scopeViaStudents`.
+
+---
+
+# GATE 2 resolution — 012 Examination Branch (Phase 1)
+
+Three independent `research` validator subagents reviewed Phase 1 implementation (`plan.md` §1b, Stories 7–8 `AC7.1`–`AC8.3`, and Prompt §§2–12) on 2026-12-01.
+
+## Phase 1 Validator Verdicts
+
+| Validator | Round 1 | Round 2 | Open Totals |
+|---|---|---|---|
+| API Security (`c2372d34`) | **PASS** (0C, 0H, 0M, 4L) | — | **0 CRITICAL, 0 HIGH, 0 MEDIUM, 2 LOW** |
+| Architecture (`e0956b7a`) | **PASS** (0C, 0H, 0M, 1L) | — | **0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW** |
+| Data Layer (`ba18f422`) | FAIL (0C, 1H, 2M, 3L) | **PASS** (0C, 0H, 0M, 0L) | **0 CRITICAL, 0 HIGH, 0 MEDIUM, 0 LOW** |
+
+**Phase 1 Gate 2 Status: PASS (0 CRITICAL, 0 HIGH, 0 MEDIUM across all 3 validators).**
+
+### Phase 1 Findings Fixed
+- **Data R1 H1 (`migrate-exam-sessions.ts`):** Pre-allocated deterministic `ObjectId`s for new legacy sessions and wrote the EJSON backup file *before* any `ExamSession.create` or `updateMany` call.
+- **Data R1 M1 (`migrate-exam-sessions.ts`):** Added deterministic suffixing (`-${semesterId.slice(-4).toUpperCase()}`) when `legacyCode` collides across `Semester` documents sharing the same semester number.
+- **Data R1 M2 (`exam-policy-service.ts`):** Atomically transitions target draft `ExamPolicyVersion` -> `published` *first*, then supersedes prior `published` versions on the policy.
+- **Data R1 L1 (`exam-session-service.ts`):** Added `CondonationRequest` reference check and `delRes.deletedCount !== 1` (`409`) guard on `deleteExamSession`.
+- **Data R1 L2 (`exam-policy-service.ts`):** Validated `cloneFromVersionId` (`400`/`404`), checked merged weightage/threshold invariants on `createNextPolicyVersion`, and mapped concurrent `E11000` -> `409`.
+- **Data R1 L3 (`seed-exam-demo.ts`):** Incremented `skipped.examPolicyVersions` on idempotent re-run skips.
+- **Arch R1 L1 (`ExamConfigurationPage.tsx`):** Guarded `DataTable` `onRowClick` with `canUpdate` so read-only viewers do not open the edit modal.
+- **API Sec R1 L4 (`Exams.tsx`):** Scoped `/exams/overview` route guard explicitly with `subDomain="exams"`.
+
+### Remaining Non-Blocking LOW Observations (Documented)
+- **API Sec L1 (`exam-dashboard-service.ts:311-330`, `exam-session-service.ts:153-161`):** For college-wide sessions (`departmentIds: []`), per-session aggregate integer counters include college-wide registrations (no PII exposed).
+- **API Sec L2 (`exam-config-service.ts`):** Legacy CRUD services rely on Mongoose `CastError` handler (`500`) instead of explicit `Types.ObjectId.isValid(id)` -> `400`. (New Phase 1 session & policy endpoints explicitly return `400`.)
