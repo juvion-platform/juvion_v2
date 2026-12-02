@@ -49,6 +49,17 @@ export interface ExamDashboardResponse {
     publishedResults: number;
     revaluationRequests: number;
     pendingRevaluations: number;
+    notificationCount?: number;
+    publishedNotifications?: number;
+    draftNotifications?: number;
+    condonationSubmitted?: number;
+    condonationApproved?: number;
+    condonationRejected?: number;
+    publishedSchedulesCount?: number;
+    draftSchedulesCount?: number;
+    examFeeTotalBilled?: number;
+    examFeeTotalCollected?: number;
+    examFeeTotalOutstanding?: number;
   };
   sessionsOverview: Array<{
     _id: string;
@@ -181,3 +192,172 @@ export const archiveExamPolicy = (policyId: string) =>
 
 export const deleteExamPolicy = (policyId: string) =>
   api.delete(`/academics/exam-policies/${policyId}`).then((r) => r.data);
+
+// ─── Phase 2: Notifications + Juvi Notice Bridge ──────────────────────────
+
+export const listExamNotifications = (params: {
+  examSessionId?: string;
+  status?: string;
+  category?: string;
+  page?: number;
+  limit?: number;
+} = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/notifications', { params: cleaned }).then((r) => r.data);
+};
+
+export const createExamNotificationDraft = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/notifications', data).then((r) => r.data);
+
+export const updateExamNotificationDraft = (id: string, data: Record<string, unknown>) =>
+  api.put(`/academics/exams/notifications/${id}`, data).then((r) => r.data);
+
+export const approveExamNotification = (id: string, reason?: string) =>
+  api.post(`/academics/exams/notifications/${id}/approve`, reason ? { reason } : {}).then((r) => r.data);
+
+export const publishExamNotificationToJuvi = (id: string, data: { office?: string; reason?: string } = {}) =>
+  api.post(`/academics/exams/notifications/${id}/publish`, data).then((r) => r.data);
+
+// ─── Phase 2: Session-Aware Registrations & Attempt History ───────────────
+
+export const listSessionRegistrations = (params: {
+  examSessionId?: string;
+  studentId?: string;
+  courseId?: string;
+  status?: string;
+  eligibilityStatus?: string;
+  page?: number;
+  limit?: number;
+} = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/registrations', { params: cleaned }).then((r) => r.data);
+};
+
+export const previewExamRegistrations = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/registrations/preview', data).then((r) => r.data);
+
+export const commitExamRegistrations = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/registrations/commit', data).then((r) => r.data);
+
+export const transitionSessionRegistration = (
+  id: string,
+  data: { action: 'approve' | 'reject' | 'cancel'; reason?: string; countsTowardAttemptLimit?: boolean },
+) => api.post(`/academics/exams/registrations/${id}/transition`, data).then((r) => r.data);
+
+export const getStudentAttemptHistory = (studentId: string) =>
+  api.get(`/academics/exams/students/${studentId}/attempts`).then((r) => r.data);
+
+// ─── Phase 2: Policy-Pinned Eligibility & Condonation ─────────────────────
+
+export const verifySessionEligibility = (data: {
+  examSessionId: string;
+  studentId?: string;
+  registrationIds?: string[];
+}) => api.post('/academics/exams/eligibility/verify', data).then((r) => r.data);
+
+export const grantRegistrationException = (registrationId: string, reason: string) =>
+  api.post(`/academics/exams/eligibility/${registrationId}/exception`, { reason }).then((r) => r.data);
+
+export const submitSessionCondonation = (data: {
+  examSessionId: string;
+  studentId: string;
+  courseOfferingId: string;
+  semesterId: string;
+  reason: 'medical' | 'od' | 'family_emergency' | 'other';
+  description: string;
+  classesRequested: number;
+  supportingDocuments?: string[];
+}) => api.post('/academics/exams/condonations', data).then((r) => r.data);
+
+export const reviewSessionCondonation = (
+  id: string,
+  data: { decision: 'approved' | 'rejected'; reviewRemarks?: string },
+) => api.post(`/academics/exams/condonations/${id}/review`, data).then((r) => r.data);
+
+export const listCondonationRequests = (params: { page?: number; limit?: number; status?: string; examSessionId?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/condonation-requests', { params: cleaned }).then((r) => r.data);
+};
+
+// ─── Phase 2: Server-Calculated Exam Fees & Finance Bridges ────────────────
+
+export interface ExamFeePreviewRow {
+  studentId: string; rollNumber?: string; studentName?: string; courseCount?: number;
+  grossTotal?: number; netPayable?: number; lines?: Array<{ description: string }>; error?: string;
+}
+export interface ExamFeeReportRow {
+  studentId: string; rollNumber?: string; studentName?: string;
+  clearanceStatus: 'cleared' | 'outstanding' | 'unknown'; hasActiveFinancialHold: boolean;
+  invoice: { invoiceId?: string; invoiceNumber?: string; status?: string; netPayable: number; paid: number; outstanding: number } | null;
+}
+export interface ExamFeeReport {
+  examSessionId: string; sessionCode: string;
+  totals: { students: number; billed: number; paid: number; outstanding: number; cleared: number; due: number; unbilled: number };
+  rows: ExamFeeReportRow[];
+}
+
+export const previewSessionExamFees = (data: {
+  examSessionId: string;
+  feeKind?: 'regular' | 'supplementary' | 'improvement' | 'condonation';
+  studentIds?: string[];
+  programmeId?: string;
+  departmentId?: string;
+}) => api.post<{ items: ExamFeePreviewRow[] }>('/academics/exams/fees/preview', data).then((r) => r.data);
+
+export const generateBulkSessionExamFees = (data: {
+  examSessionId: string;
+  feeKind?: 'regular' | 'supplementary' | 'improvement' | 'condonation';
+  studentIds?: string[];
+  programmeId?: string;
+  departmentId?: string;
+  dueDate?: string;
+}) => api.post('/academics/exams/fees/generate', data).then((r) => r.data);
+
+export const reconcileSessionPayments = (data: { examSessionId: string; studentIds?: string[] }) =>
+  api.post('/academics/exams/fees/reconcile', data).then((r) => r.data);
+
+export const applySessionFeeWaiver = (data: {
+  examSessionId: string;
+  studentId: string;
+  registrationId?: string;
+  waiverAmount?: number;
+  fullWaiver?: boolean;
+  zeroChargeAuthorized?: boolean;
+  reason: string;
+}) => api.post('/academics/exams/fees/waiver', data).then((r) => r.data);
+
+export const getSessionOutstandingFeeReport = (examSessionId: string) =>
+  api.get<ExamFeeReport>('/academics/exams/fees/outstanding', { params: { examSessionId } }).then((r) => r.data);
+
+// ─── Phase 2: Examination Timetables ──────────────────────────────────────
+
+export const listSessionTimetables = (params: { examSessionId?: string; status?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/timetables', { params: cleaned }).then((r) => r.data);
+};
+
+export const createTimetableDraft = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/timetables/draft', data).then((r) => r.data);
+
+export const autoGenerateTimetableDrafts = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/timetables/auto-generate', data).then((r) => r.data);
+
+export const approveTimetableSchedule = (id: string) =>
+  api.post(`/academics/exams/timetables/${id}/approve`).then((r) => r.data);
+
+export const publishTimetableSchedule = (id: string) =>
+  api.post(`/academics/exams/timetables/${id}/publish`).then((r) => r.data);
+
+export const revisePublishedTimetable = (id: string, data: Record<string, unknown>) =>
+  api.post(`/academics/exams/timetables/${id}/revise`, data).then((r) => r.data);
+
+export const cancelTimetableSchedule = (id: string, reason: string) =>
+  api.post(`/academics/exams/timetables/${id}/cancel`, { reason }).then((r) => r.data);
+
+export const downloadTimetableExport = async (examSessionId: string, format: 'pdf' | 'csv') => {
+  const res = await api.get(`/academics/exams/timetables/export/${format}`, {
+    params: { examSessionId },
+    responseType: 'blob',
+  });
+  return res.data as Blob;
+};

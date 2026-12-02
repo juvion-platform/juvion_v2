@@ -69,5 +69,7 @@ function seedE2EUsers(): void {
 
 export default async function globalSetup(): Promise<void> {
   await waitForBackend();
-  seedE2EUsers();
+  // Local workflow verification must be able to reuse existing accounts without
+  // resetting their passwords or overwriting the institution's policy snapshot.
+  if (process.env.E2E_SKIP_SEED !== 'true') seedE2EUsers();
 }

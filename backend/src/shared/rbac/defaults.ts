@@ -26,9 +26,9 @@ export const DEFAULT_POLICIES: Omit<PolicyDoc, '_id'>[] = [
   { role: 'principal', personaType: 'L-PRIN', module: 'finance', action: 'approve', effect: 'allow', priority: 900, isActive: true, description: 'Principal: approve finance actions' },
   { role: 'principal', module: 'finance', action: 'approve', effect: 'allow', priority: 900, isActive: true, description: 'Principal: approve finance actions' },
 
-  // 012 — result approval and publication: principal only (admin/super_admin via *:* with an audited reason).
-  { role: 'principal', personaType: 'L-PRIN', module: 'academics', action: 'approve', effect: 'allow', priority: 900, isActive: true, scope: { subDomain: 'results' }, description: 'Principal: approve and publish examination results' },
-  { role: 'principal', module: 'academics', action: 'approve', effect: 'allow', priority: 900, isActive: true, scope: { subDomain: 'results' }, description: 'Principal: approve and publish examination results' },
+  // 012 — exam workflow & result approval/publication: principal only (admin/super_admin via *:* with an audited reason).
+  { role: 'principal', personaType: 'L-PRIN', module: 'academics', action: 'approve', effect: 'allow', priority: 900, isActive: true, scope: { subDomain: 'exams,results' }, description: 'Principal: approve examination workflows and publish results' },
+  { role: 'principal', module: 'academics', action: 'approve', effect: 'allow', priority: 900, isActive: true, scope: { subDomain: 'exams,results' }, description: 'Principal: approve examination workflows and publish results' },
   { role: 'hod', module: 'academics', action: 'approve', effect: 'deny', priority: 800, isActive: true, description: 'HOD: may not approve or publish examination results' },
   { role: 'staff', personaType: 'ST-ACOPS-AC', module: 'academics', action: 'approve', effect: 'deny', priority: 750, isActive: true, description: 'Academic Coordinator: may not approve or publish examination results' },
   { role: 'staff', personaType: 'ST-ACOPS', module: 'academics', action: 'approve', effect: 'deny', priority: 750, isActive: true, description: 'Academic Operations Lead: may not approve or publish examination results' },

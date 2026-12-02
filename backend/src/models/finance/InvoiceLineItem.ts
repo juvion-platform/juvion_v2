@@ -18,6 +18,7 @@ export interface IInvoiceLineItem extends Document {
    * undefined — backward compatible.
    */
   sourcePinId?: Schema.Types.ObjectId;
+  deterministicKey?: string;
 }
 
 const schema = new Schema<IInvoiceLineItem>({
@@ -31,8 +32,13 @@ const schema = new Schema<IInvoiceLineItem>({
   netAmount: { type: Number, required: true },
   status: { type: String, enum: ['active', 'adjusted', 'waived', 'cancelled'], required: true, default: 'active' },
   sourcePinId: { type: Schema.Types.ObjectId },
+  deterministicKey: { type: String },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, invoiceId: 1 });
+schema.index(
+  { collegeId: 1, invoiceId: 1, deterministicKey: 1 },
+  { unique: true, partialFilterExpression: { deterministicKey: { $type: 'string' } } },
+);
 
 export const InvoiceLineItem = model<IInvoiceLineItem>('InvoiceLineItem', schema);

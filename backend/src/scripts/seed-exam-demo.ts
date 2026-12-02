@@ -44,6 +44,28 @@ import {
   DEMO_EXAM_POLICY_DEFAULTS,
 } from '../models/academic-ops/ExamPolicy';
 import { ExamSession } from '../models/academic-ops/ExamSession';
+import { Enrollment } from '../models/academic-ops/Enrollment';
+import { Backlog } from '../models/academic-ops/Backlog';
+import { CourseOffering } from '../models/academic-ops/CourseOffering';
+import { ExamRegistration } from '../models/academic-ops/ExamRegistration';
+import { ExamNotification } from '../models/academic-ops/ExamNotification';
+import { ExamSchedule } from '../models/academic-ops/ExamSchedule';
+import { CondonationRequest } from '../models/academic-ops/CondonationRequest';
+import { AttendanceSummary } from '../models/academic-ops/AttendanceSummary';
+import { Invoice } from '../models/finance/Invoice';
+import { createPayment } from '../modules/finance/service';
+import { Payment } from '../models/finance/Payment';
+import { User } from '../models/User';
+import {
+  createExamNotificationDraft,
+  approveExamNotification,
+  publishExamNotificationToJuvi,
+} from '../modules/academics/exam-notification-service';
+import { commitExamRegistrations } from '../modules/academics/exam-registration-service';
+import { verifySessionEligibility, submitSessionCondonation, reviewSessionCondonation } from '../modules/academics/exam-eligibility-service';
+import { loadPinnedSessionPolicy } from '../modules/academics/exam-policy-pin';
+import { generateOrRecoverExamFeeInvoice, reconcileSessionPayments } from '../modules/academics/exam-fee-service';
+import { createTimetableDraft, publishTimetableSchedule } from '../modules/academics/exam-timetable-service';
 import { assertLocalUri } from './migrate-exam-sessions';
 
 export interface ExamSeedCounts {
@@ -57,6 +79,12 @@ export interface ExamSeedCounts {
   questionPapers: number;
   signatures: number;
   moocSubjects: number;
+  notifications: number;
+  registrations: number;
+  condonations: number;
+  feeInvoices: number;
+  payments: number;
+  timetables: number;
 }
 
 export interface ExamDemoSeedSummary {
@@ -100,6 +128,12 @@ export async function runExamDemoSeed(opts: {
     questionPapers: 0,
     signatures: 0,
     moocSubjects: 0,
+    notifications: 0,
+    registrations: 0,
+    condonations: 0,
+    feeInvoices: 0,
+    payments: 0,
+    timetables: 0,
   };
   const skipped: ExamSeedCounts = { ...created };
 
@@ -275,6 +309,34 @@ export async function runExamDemoSeed(opts: {
           summary: 'Awaiting grade-template mapping before publication',
           withTemplate: false,
           overrides: {},
+        },
+      ],
+    },
+    {
+      code: 'EXPOL-DEMO-PG-REG',
+      name: 'DEMO PG & Lab Course-Wise Fee Policy',
+      description: 'DEMO policy demonstrating per-course practical & condonation fee rules.',
+      regulationId: r22?._id,
+      programmeId: mtech?._id ?? btech?._id,
+      examType: 'regular' as const,
+      effectiveFromAcademicYearId: prevYear._id,
+      effectiveToAcademicYearId: currentYear._id,
+      isDemoPolicy: true,
+      versionsToEnsure: [
+        {
+          version: 1,
+          status: 'published' as const,
+          summary: 'Published PG course-wise & practical fee structure',
+          withTemplate: true,
+          overrides: {
+            feeConfig: {
+              ...DEMO_EXAM_POLICY_DEFAULTS.feeConfig,
+              regularFeeAmount: 600,
+              practicalFeePerCourse: 350,
+              condonationFeeAmount: 600,
+              feeBasis: 'mixed' as const,
+            },
+          },
         },
       ],
     },
@@ -740,6 +802,409 @@ export async function runExamDemoSeed(opts: {
     }
   }
 
+  // ── 9. Phase 2 Extension (Idempotent — never touches users/passwords or published policies) ──
+  const collegeIdStr = String(collegeId);
+  const adminUser = await User.findOne({ collegeId, role: { $in: ['admin', 'principal'] }, isActive: true })
+    .select('_id name role personaType personas')
+    .lean();
+  const actor = {
+    userId: adminUser?._id ? String(adminUser._id) : undefined,
+    userName: adminUser?.name || 'Exam Demo Seed',
+  };
+
+  // Enrich draft v2 of EXPOL-DEMO-BTECH-REG ONLY while still a draft (published v1 stays immutable)
+  if (!dryRun && regPolicy?._id) {
+    await ExamPolicyVersion.updateOne(
+      {
+        collegeId,
+        policyId: regPolicy._id,
+        version: 2,
+        status: 'draft',
+        'feeConfig.practicalFeePerCourse': { $exists: false },
+      },
+      {
+        $set: {
+          'feeConfig.practicalFeePerCourse': 250,
+          'feeConfig.condonationFeeAmount': 500,
+          'feeConfig.feeBasis': 'mixed',
+        },
+      },
+    );
+  }
+
+  const sessOpen = await ExamSession.findOne({ collegeId, code: 'EX-DEMO-2026S1-REG' }).lean();
+  const sessActive = await ExamSession.findOne({ collegeId, code: 'EX-DEMO-2024S2-REG' }).lean();
+  const sessSupp = await ExamSession.findOne({ collegeId, code: 'EX-DEMO-2025S2-SUP' }).lean();
+
+  // 9a. Examination Notifications + Juvi bridge
+  if (sessOpen && sessActive) {
+    const notifSpecs = [
+      {
+        examSessionId: String(sessOpen._id),
+        title: 'AY2026-27 Sem 1 Regular Exam Registration Window Open',
+        body: 'Students enrolled under R22 regular courses may verify attendance and complete examination registration before the due date.',
+        category: 'registration_open' as const,
+        priority: 'important' as const,
+        targetState: 'published' as const,
+      },
+      {
+        examSessionId: String(sessOpen._id),
+        title: 'AY2026-27 Sem 1 Examination Fee Payment Circular',
+        body: 'Exam fee invoices have been calculated per policy rules. Clear all dues to unlock Hall Ticket issuance.',
+        category: 'fee_instructions' as const,
+        priority: 'routine' as const,
+        targetState: 'approved' as const,
+      },
+      {
+        examSessionId: String(sessActive._id),
+        title: 'AY2024-25 Sem 2 Timetable Release Draft Reminder',
+        body: 'Check confirmed theory examination halls and reporting times ahead of your scheduled paper dates.',
+        category: 'timetable_release' as const,
+        priority: 'routine' as const,
+        targetState: 'draft' as const,
+      },
+    ];
+
+    for (const nSpec of notifSpecs) {
+      const existingNotif = await ExamNotification.findOne({
+        collegeId,
+        examSessionId: nSpec.examSessionId,
+        title: nSpec.title,
+      }).lean();
+      if (existingNotif) {
+        skipped.notifications += 1;
+      } else if (dryRun) {
+        created.notifications += 1;
+      } else {
+        const draft = await createExamNotificationDraft(
+          collegeIdStr,
+          {
+            examSessionId: nSpec.examSessionId,
+            title: nSpec.title,
+            body: nSpec.body,
+            category: nSpec.category,
+            priority: nSpec.priority,
+            targetCriteria: { programmeIds: [], departmentIds: [], semesterIds: [] },
+            attachments: [],
+          },
+          actor,
+        );
+        if (nSpec.targetState === 'approved' || nSpec.targetState === 'published') {
+          await approveExamNotification(collegeIdStr, String(draft._id), 'Demo seed notification approval', actor);
+        }
+        if (nSpec.targetState === 'published' && adminUser) {
+          await publishExamNotificationToJuvi(
+            collegeIdStr,
+            String(draft._id),
+            {
+              id: String(adminUser._id),
+              role: adminUser.role,
+              personaType: (adminUser as any).personaType,
+              personas: (adminUser as any).personas,
+              name: adminUser.name,
+            },
+          );
+        }
+        created.notifications += 1;
+      }
+    }
+  }
+
+  // 9b. Session-Aware Regular Registrations + Eligibility + Condonation + Fees + Payments
+  if (sessOpen) {
+    const pinnedOpen = await loadPinnedSessionPolicy(collegeIdStr, String(sessOpen._id));
+    const existingOpenRegCount = await ExamRegistration.countDocuments({
+      collegeId,
+      examSessionId: sessOpen._id,
+    });
+
+    if (existingOpenRegCount >= 20) {
+      skipped.registrations += existingOpenRegCount;
+    } else {
+      const enrollments = await Enrollment.find({
+        collegeId,
+        semesterId: { $in: sessOpen.semesterIds },
+        status: 'enrolled',
+      })
+        .select('studentId courseOfferingId semesterId')
+        .limit(120)
+        .lean();
+
+      // Group up to 10 distinct students with at most 4 courses each
+      const byStudent = new Map<string, string[]>();
+      for (const e of enrollments) {
+        const sid = String(e.studentId);
+        const list = byStudent.get(sid) ?? [];
+        if (list.length < 4 && !list.includes(String(e.courseOfferingId))) {
+          list.push(String(e.courseOfferingId));
+          byStudent.set(sid, list);
+        }
+        if (byStudent.size >= 10 && list.length >= 3) {
+          const allHaveThree = Array.from(byStudent.values()).every((arr) => arr.length >= 3);
+          if (allHaveThree) break;
+        }
+      }
+      const targetStudentIds = Array.from(byStudent.keys()).slice(0, 10);
+      const targetCourseIds = Array.from(
+        new Set(
+          (
+            await CourseOffering.find({
+              collegeId,
+              _id: { $in: targetStudentIds.flatMap((s) => byStudent.get(s) ?? []) },
+            })
+              .select('courseId')
+              .lean()
+          ).map((o) => String(o.courseId)),
+        ),
+      );
+
+      if (targetStudentIds.length > 0 && targetCourseIds.length > 0) {
+        if (dryRun) {
+          created.registrations += targetStudentIds.length * Math.min(4, targetCourseIds.length);
+        } else {
+          const commitRes = await commitExamRegistrations(
+            collegeIdStr,
+            {
+              examSessionId: String(sessOpen._id),
+              mode: 'cohort',
+              studentIds: targetStudentIds,
+              courseIds: targetCourseIds,
+              allowLateWindow: true,
+            },
+            actor,
+          );
+          created.registrations += commitRes.createdCount;
+          skipped.registrations += commitRes.skippedCount;
+        }
+      }
+    }
+
+    // 9c. Condonation seed (never alters factual AttendanceSummary!)
+    const sampleRegs = await ExamRegistration.find({
+      collegeId,
+      examSessionId: sessOpen._id,
+      status: { $nin: ['rejected', 'cancelled'] },
+    })
+      .limit(20)
+      .lean();
+
+    if (sampleRegs.length >= 2) {
+      const regA = sampleRegs[0]!;
+      const regB = sampleRegs[Math.min(1, sampleRegs.length - 1)]!;
+      const condSpecs = [
+        { reg: regA, approve: true, reason: 'medical' as const, desc: 'Hospitalization medical leave certificate verified (DEMO)' },
+        { reg: regB, approve: false, reason: 'od' as const, desc: 'Inter-college hackathon representation (DEMO)' },
+      ];
+      for (const cSpec of condSpecs) {
+        const exists = await CondonationRequest.findOne({
+          collegeId,
+          examSessionId: sessOpen._id,
+          studentId: cSpec.reg.studentId,
+          courseOfferingId: cSpec.reg.courseOfferingId,
+        }).lean();
+        if (exists) {
+          skipped.condonations += 1;
+        } else if (dryRun) {
+          created.condonations += 1;
+        } else {
+          // Ensure factual AttendanceSummary is in condonation band if not already present (never altering an existing factual summary!)
+          const existingSum = await AttendanceSummary.findOne({
+            collegeId,
+            studentId: cSpec.reg.studentId,
+            courseOfferingId: cSpec.reg.courseOfferingId,
+          }).lean();
+          if (!existingSum) {
+            await AttendanceSummary.create({
+              collegeId,
+              studentId: cSpec.reg.studentId,
+              courseOfferingId: cSpec.reg.courseOfferingId,
+              semesterId: cSpec.reg.semesterId,
+              totalClasses: 40,
+              attended: 28, // 70% — within 65%..75% condonation floor
+              percentage: 70,
+            });
+          }
+          const sub = await submitSessionCondonation(
+            collegeIdStr,
+            {
+              examSessionId: String(sessOpen._id),
+              studentId: String(cSpec.reg.studentId),
+              courseOfferingId: String(cSpec.reg.courseOfferingId),
+              semesterId: String(cSpec.reg.semesterId),
+              reason: cSpec.reason,
+              description: cSpec.desc,
+              classesRequested: 3,
+            },
+            actor,
+          );
+          if (cSpec.approve) {
+            await reviewSessionCondonation(
+              collegeIdStr,
+              String(sub._id),
+              'approved',
+              'Approved by Principal (DEMO) — factual classroom attendance preserved',
+              actor,
+            );
+          }
+          created.condonations += 1;
+        }
+      }
+    }
+
+    // 9d. Server-calculated exam fee invoices & real Payment clearance on half the students
+    const registeredStudents = Array.from(
+      new Set(
+        (
+          await ExamRegistration.find({
+            collegeId,
+            examSessionId: sessOpen._id,
+            status: { $nin: ['rejected', 'cancelled'] },
+          })
+            .select('studentId')
+            .lean()
+        ).map((r) => String(r.studentId)),
+      ),
+    ).slice(0, 10);
+
+    for (let i = 0; i < registeredStudents.length; i++) {
+      const sid = registeredStudents[i]!;
+      const existingInv = await Invoice.findOne({
+        collegeId,
+        studentId: sid,
+        examSessionId: sessOpen._id,
+        examFeeKind: 'regular',
+        status: { $nin: ['cancelled', 'written_off'] },
+      }).lean();
+
+      let invDoc: any = existingInv;
+      if (existingInv) {
+        skipped.feeInvoices += 1;
+      } else if (dryRun) {
+        created.feeInvoices += 1;
+      } else {
+        const invRes = await generateOrRecoverExamFeeInvoice(
+          collegeIdStr,
+          sid,
+          pinnedOpen,
+          'regular',
+          undefined,
+          actor,
+        );
+        invDoc = invRes.invoice;
+        created.feeInvoices += invRes.created ? 1 : 0;
+        if (!invRes.created) skipped.feeInvoices += 1;
+      }
+
+      // Clear fees via a genuine Payment row for the first 5 students
+      if (!dryRun && invDoc && i < 5) {
+        const paidAmt = Number(invDoc.netPayable ?? invDoc.totalAmount ?? 0);
+        if (paidAmt > 0) {
+          const payExists = await Payment.exists({ collegeId, invoiceId: invDoc._id, status: 'success' });
+          if (payExists) {
+            skipped.payments += 1;
+          } else {
+            await createPayment(collegeIdStr, {
+              collegeId,
+              receiptNumber: `RCPT-EXDEMO-${String(sessOpen._id).slice(-4)}-${i + 1}`,
+              studentId: new Types.ObjectId(sid),
+              invoiceId: invDoc._id,
+              amount: paidAmt,
+              paymentDate: new Date(),
+              paymentMode: 'upi',
+              transactionRef: `TXN-EXDEMO-${String(sessOpen._id).slice(-4)}-${i + 1}`,
+              status: 'success',
+              remarks: 'DEMO exam fee clearance payment',
+              collectedBy: adminUser?._id,
+            }, actor.userName);
+            created.payments += 1;
+          }
+        }
+      }
+    }
+
+    if (!dryRun && registeredStudents.length > 0) {
+      await reconcileSessionPayments(collegeIdStr, { examSessionId: String(sessOpen._id) }, actor);
+      await verifySessionEligibility(collegeIdStr, { examSessionId: String(sessOpen._id) }, actor);
+    }
+
+    // 9e. Examination Timetables (clash-free drafts + published schedules)
+    const existingSchedCount = await ExamSchedule.countDocuments({
+      collegeId,
+      examSessionId: sessOpen._id,
+      status: { $ne: 'cancelled' },
+    });
+    if (existingSchedCount >= 4) {
+      skipped.timetables += existingSchedCount;
+    } else if (!dryRun && courses.length >= 4 && allRooms.length >= 2) {
+      const semIdStr = String(sessOpen.semesterIds[0]);
+      const baseDate = new Date(sessOpen.examStartDate);
+      for (let idx = 0; idx < 4; idx++) {
+        const course = courses[idx]!;
+        const already = await ExamSchedule.exists({
+          collegeId,
+          examSessionId: sessOpen._id,
+          courseId: course._id,
+          status: { $ne: 'cancelled' },
+        });
+        if (already) {
+          skipped.timetables += 1;
+          continue;
+        }
+        const examDate = new Date(baseDate.getTime() + idx * 2 * 86_400_000);
+        const draft = await createTimetableDraft(
+          collegeIdStr,
+          {
+            examSessionId: String(sessOpen._id),
+            semesterId: semIdStr,
+            courseId: String(course._id),
+            date: examDate.toISOString(),
+            startTime: '09:30',
+            endTime: '12:30',
+            roomId: String(allRooms[idx % allRooms.length]!._id),
+            invigilatorIds: facultyRows[idx % Math.max(1, facultyRows.length)]?._id
+              ? [String(facultyRows[idx % facultyRows.length]!._id)]
+              : [],
+          },
+          actor,
+        );
+        if (idx < 2) {
+          await publishTimetableSchedule(collegeIdStr, String(draft._id), actor);
+        }
+        created.timetables += 1;
+      }
+    }
+  }
+
+  // 9f. Supplementary Registrations on EX-DEMO-2025S2-SUP from real JIT backlogs
+  if (sessSupp && !dryRun) {
+    const existingSuppCount = await ExamRegistration.countDocuments({
+      collegeId,
+      examSessionId: sessSupp._id,
+    });
+    if (existingSuppCount === 0) {
+      const backlogs = await Backlog.find({ collegeId, currentStatus: { $ne: 'cleared' } }).limit(8).lean();
+      if (backlogs.length > 0) {
+        const bStudents = Array.from(new Set(backlogs.map((b) => String(b.studentId))));
+        const bCourses = Array.from(new Set(backlogs.map((b) => String(b.courseId))));
+        const supRes = await commitExamRegistrations(
+          collegeIdStr,
+          {
+            examSessionId: String(sessSupp._id),
+            mode: 'backlog',
+            studentIds: bStudents,
+            courseIds: bCourses,
+            allowLateWindow: true,
+          },
+          actor,
+        ).catch(() => ({ createdCount: 0, skippedCount: 0 }));
+        created.registrations += supRes.createdCount;
+        skipped.registrations += supRes.skippedCount;
+      }
+    } else {
+      skipped.registrations += existingSuppCount;
+    }
+  }
+
   return {
     dryRun,
     collegeCode: college.code,
@@ -765,6 +1230,7 @@ async function main() {
   } finally {
     await mongoose.disconnect();
   }
+  process.exit(0);
 }
 
 if (require.main === module) {

@@ -20,6 +20,8 @@ import { SemesterResult } from '../../models/academic-ops/SemesterResult';
 import { Backlog } from '../../models/academic-ops/Backlog';
 import { RevaluationRequest } from '../../models/academic-ops/RevaluationRequest';
 import { CondonationRequest } from '../../models/academic-ops/CondonationRequest';
+import { ExamNotification } from '../../models/academic-ops/ExamNotification';
+import { Invoice } from '../../models/finance/Invoice';
 import { AcademicYear } from '../../models/academic-structure/AcademicYear';
 import { Semester } from '../../models/academic-structure/Semester';
 import { Programme } from '../../models/academic-structure/Programme';
@@ -357,8 +359,27 @@ export async function updateExamSession(
     departmentIds: data.departmentIds ?? existing.departmentIds,
     regulationId: data.regulationId !== undefined ? data.regulationId : existing.regulationId,
     examPolicyId: data.examPolicyId !== undefined ? data.examPolicyId : existing.examPolicyId,
-    examPolicyVersion: data.examPolicyVersion !== undefined ? data.examPolicyVersion : existing.examPolicyVersion,
+    examPolicyVersion:
+      data.examPolicyVersion !== undefined
+        ? data.examPolicyVersion
+        : data.examPolicyId && String(data.examPolicyId) !== String(existing.examPolicyId ?? '')
+          ? undefined
+          : existing.examPolicyVersion,
   });
+
+  if (
+    data.examPolicyId &&
+    String(data.examPolicyId) !== String(existing.examPolicyId ?? '') &&
+    data.examPolicyVersion === undefined
+  ) {
+    const policy = await ExamPolicy.findOne({ _id: data.examPolicyId, collegeId }).select('activeVersionId').lean();
+    if (policy?.activeVersionId) {
+      const activeVer = await ExamPolicyVersion.findOne({ _id: policy.activeVersionId, collegeId }).select('version').lean();
+      if (activeVer) data.examPolicyVersion = activeVer.version;
+    } else {
+      data.examPolicyVersion = undefined;
+    }
+  }
 
   try {
     const updated = await ExamSession.findOneAndUpdate(
@@ -404,15 +425,46 @@ export async function transitionExamSession(
     throw new AppError(409, `Cannot transition session from "${currentStatus}" to "${targetStatus}"`);
   }
 
-  let pinnedVersion = existing.examPolicyVersion;
-  if (targetStatus !== 'archived' && existing.examPolicyId && !pinnedVersion) {
-    const policy = await ExamPolicy.findOne({ _id: existing.examPolicyId, collegeId }).lean();
-    if (!policy?.activeVersionId) {
-      throw new AppError(409, 'Assigned examination policy has no published version; publish the policy first');
+  if (targetStatus === 'draft' && currentStatus === 'registration_open') {
+    const [hasRegs, hasScheds, hasInv, hasNotif] = await Promise.all([
+      ExamRegistration.exists({ collegeId, examSessionId: id }),
+      ExamSchedule.exists({ collegeId, examSessionId: id }),
+      Invoice.exists({ collegeId, examSessionId: id }),
+      ExamNotification.exists({ collegeId, examSessionId: id }),
+    ]);
+    if (hasRegs || hasScheds || hasInv || hasNotif) {
+      throw new AppError(
+        409,
+        'Cannot reopen session to draft after registrations, schedules, invoices, or notifications exist',
+      );
     }
-    const activeVer = await ExamPolicyVersion.findOne({ _id: policy.activeVersionId, collegeId }).lean();
-    if (!activeVer) throw new AppError(409, 'Active policy version not found');
-    pinnedVersion = activeVer.version;
+  }
+
+  let pinnedVersion = existing.examPolicyVersion;
+  if (targetStatus !== 'archived' && targetStatus !== 'draft') {
+    if (!existing.examPolicyId) {
+      throw new AppError(409, 'Assign and publish an Examination Policy before opening this session');
+    }
+    if (!pinnedVersion) {
+      const policy = await ExamPolicy.findOne({ _id: existing.examPolicyId, collegeId }).lean();
+      if (!policy?.activeVersionId) {
+        throw new AppError(409, 'Assigned examination policy has no published version; publish the policy first');
+      }
+      const activeVer = await ExamPolicyVersion.findOne({ _id: policy.activeVersionId, collegeId }).lean();
+      if (!activeVer || activeVer.status !== 'published') {
+        throw new AppError(409, 'Active policy version not found or not published');
+      }
+      pinnedVersion = activeVer.version;
+    } else {
+      const pinnedDoc = await ExamPolicyVersion.findOne({
+        collegeId,
+        policyId: existing.examPolicyId,
+        version: pinnedVersion,
+      }).lean();
+      if (!pinnedDoc || !['published', 'superseded'].includes(pinnedDoc.status)) {
+        throw new AppError(409, 'Pinned policy version must be published before opening this session');
+      }
+    }
   }
 
   const updated = await ExamSession.findOneAndUpdate(

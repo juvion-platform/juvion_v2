@@ -21,7 +21,7 @@ export interface PolicyRow {
   effect: 'allow' | 'deny';
   priority: number;
   isActive: boolean;
-  scope?: { subDomain?: string; [k: string]: unknown } | null;
+  scope?: { subDomain?: string;[k: string]: unknown } | null;
   description?: string;
   createdBy?: string;
 }
@@ -34,6 +34,7 @@ export type PlanOp =
 
 export const OLD_FACULTY_SUBDOMAINS = 'attendance,marks,lesson-plans,feedback';
 export const OLD_EXAM_SUBDOMAINS = 'exams,results';
+export const OLD_PRINCIPAL_APPROVE_SUBDOMAINS = 'results';
 
 const keyOf = (r: { role: string; personaType?: string | null; module: string; action: string }) =>
   `${r.role}|${r.personaType ?? '-'}|${r.module}|${r.action}`;
@@ -161,7 +162,22 @@ export function planAcademicsPolicyMigration(rows: PolicyRow[], target: string |
     const want = defaultRow(role, persona, action);
     if (have) {
       // M3 — an existing row with another effect, or switched off, is a customisation: report it.
-      if (have.effect !== want.effect || !have.isActive) ops.push({ type: 'conflict', key, reason: `existing row effect=${have.effect}, isActive=${have.isActive}; left untouched` });
+      if (have.effect !== want.effect || !have.isActive) {
+        ops.push({ type: 'conflict', key, reason: `existing row effect=${have.effect}, isActive=${have.isActive}; left untouched` });
+        continue;
+      }
+      if (want.scope?.subDomain && have.scope?.subDomain !== want.scope.subDomain) {
+        if (
+          role === 'principal' &&
+          action === 'approve' &&
+          have.scope?.subDomain === OLD_PRINCIPAL_APPROVE_SUBDOMAINS &&
+          sameScopeExcept(have.scope, { subDomain: OLD_PRINCIPAL_APPROVE_SUBDOMAINS }, ['subDomain'])
+        ) {
+          ops.push({ type: 'update', key, id: have._id, set: { scope: { ...(have.scope ?? {}), subDomain: want.scope.subDomain } } });
+        } else {
+          ops.push({ type: 'conflict', key, reason: `customised approve scope=${have.scope?.subDomain ?? '(none)'}` });
+        }
+      }
       continue;
     }
     ops.push({ type: 'insert', key, doc: withTarget(defaultRow(role, persona, action)) });

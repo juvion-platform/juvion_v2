@@ -1,5 +1,7 @@
 # Implementation Plan — Examination Branch (012)
 
+Phase 2/3 execution plan: [phase2-3-plan.md](phase2-3-plan.md).
+
 Phase 5 plan, revision 1 (2026-12-01). Implements `spec.md`. Phase 0 is specified file by file;
 later phases are specified at module level and get their own file-level plan revision when they
 start.

@@ -84,6 +84,9 @@ const DEMO_PRESET_RULES = {
     regularFeeAmount: 1500,
     supplementaryFeePerCourse: 500,
     improvementFeePerCourse: 750,
+    practicalFeePerCourse: 250,
+    condonationFeeAmount: 500,
+    feeBasis: 'mixed' as 'flat' | 'per_course' | 'mixed',
     lateFeeAmount: 300,
     waiverSupported: true,
   },
@@ -142,6 +145,9 @@ function versionToFormState(ver: any) {
       regularFeeAmount: ver.feeConfig?.regularFeeAmount ?? 1500,
       supplementaryFeePerCourse: ver.feeConfig?.supplementaryFeePerCourse ?? 500,
       improvementFeePerCourse: ver.feeConfig?.improvementFeePerCourse ?? 750,
+      practicalFeePerCourse: ver.feeConfig?.practicalFeePerCourse ?? 250,
+      condonationFeeAmount: ver.feeConfig?.condonationFeeAmount ?? 500,
+      feeBasis: ver.feeConfig?.feeBasis ?? 'mixed',
       lateFeeAmount: ver.feeConfig?.lateFeeAmount ?? 300,
       waiverSupported: ver.feeConfig?.waiverSupported ?? true,
     },
@@ -194,6 +200,9 @@ function buildVersionPayload(form: any): Record<string, unknown> {
       regularFeeAmount: Number(form.feeConfig?.regularFeeAmount ?? 0),
       supplementaryFeePerCourse: Number(form.feeConfig?.supplementaryFeePerCourse ?? 0),
       improvementFeePerCourse: Number(form.feeConfig?.improvementFeePerCourse ?? 0),
+      practicalFeePerCourse: Number(form.feeConfig?.practicalFeePerCourse ?? 0),
+      condonationFeeAmount: Number(form.feeConfig?.condonationFeeAmount ?? 0),
+      feeBasis: form.feeConfig?.feeBasis || 'mixed',
       lateFeeAmount: Number(form.feeConfig?.lateFeeAmount ?? 0),
       waiverSupported: Boolean(form.feeConfig?.waiverSupported ?? true),
     },
@@ -998,6 +1007,29 @@ export default function ExamPoliciesPage() {
                     <div>
                       <label className={lbl}>Late Fee Penalty (₹)</label>
                       <input type="number" min={0} disabled={isVersionReadOnly} value={effectiveForm.feeConfig?.lateFeeAmount ?? 0} onChange={(e) => setVForm({ ...effectiveForm, feeConfig: { ...effectiveForm.feeConfig, lateFeeAmount: Number(e.target.value) } })} className={inp} />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className={lbl}>Practical Fee / Course (₹)</label>
+                      <input type="number" min={0} disabled={isVersionReadOnly} value={effectiveForm.feeConfig?.practicalFeePerCourse ?? 0} onChange={(e) => setVForm({ ...effectiveForm, feeConfig: { ...effectiveForm.feeConfig, practicalFeePerCourse: Number(e.target.value) } })} className={inp} />
+                    </div>
+                    <div>
+                      <label className={lbl}>Condonation Fee (₹)</label>
+                      <input type="number" min={0} disabled={isVersionReadOnly} value={effectiveForm.feeConfig?.condonationFeeAmount ?? 0} onChange={(e) => setVForm({ ...effectiveForm, feeConfig: { ...effectiveForm.feeConfig, condonationFeeAmount: Number(e.target.value) } })} className={inp} />
+                    </div>
+                    <div>
+                      <label className={lbl}>Fee Computation Basis</label>
+                      <select disabled={isVersionReadOnly} value={effectiveForm.feeConfig?.feeBasis || 'mixed'} onChange={(e) => setVForm({ ...effectiveForm, feeConfig: { ...effectiveForm.feeConfig, feeBasis: e.target.value } })} className={inp}>
+                        <option value="mixed">Mixed (Base + Per-Course / Practical)</option>
+                        <option value="flat">Flat Package Rate</option>
+                        <option value="per_course">Per Registered Course</option>
+                      </select>
+                    </div>
+                    <div className="flex items-end pb-1.5">
+                      <label className="flex items-center gap-2 text-xs">
+                        <input type="checkbox" disabled={isVersionReadOnly} checked={Boolean(effectiveForm.feeConfig?.waiverSupported ?? true)} onChange={(e) => setVForm({ ...effectiveForm, feeConfig: { ...effectiveForm.feeConfig, waiverSupported: e.target.checked } })} /> Waiver supported
+                      </label>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

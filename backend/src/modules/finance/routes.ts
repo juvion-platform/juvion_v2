@@ -12,6 +12,7 @@ import * as feeAnalyticsCtrl from './fee-analytics-controller';
 import * as feeHoldsCtrl from './fee-holds-controller';
 import * as feeCategoryCtrl from './fee-category-controller';
 import * as feeQuotaCtrl from './fee-quota-controller';
+import { examFeeScopeSchema } from '../academics/exam-workflow-validation';
 import {
   createFeeStructureSchema, updateFeeStructureSchema,
   createStudentFeeAccountSchema, updateStudentFeeAccountSchema,
@@ -311,6 +312,9 @@ router.post('/fines', authorize('finance', 'create'), validate(createFinePenalty
 router.put('/fines/:id', authorize('finance', 'update'), validate(updateFinePenaltySchema), ctrl.updateFinePenalty);
 router.delete('/fines/:id', authorize('finance', 'delete'), ctrl.deleteFinePenalty);
 
+const financeStaffOnly = (req: any, res: any, next: any) =>
+  req.authScope?.selfOnly ? res.status(403).json({ error: 'Access denied' }) : next();
+
 // ═══ W03: Invoice Batch Generation ═══════════════════════════
 // 007 — pin-driven semester-installment billing. finance:create for parity with the
 // other invoice-generation routes below (bulk-pin is finance:approve — a separate
@@ -318,7 +322,7 @@ router.delete('/fines/:id', authorize('finance', 'delete'), ctrl.deleteFinePenal
 router.post('/invoices/generate-from-pins', authorize('finance', 'create'), validate(generateFeeBillsSchema), ctrl.generateFeeBillsCtrl);
 router.post('/invoices/batch/semester', authorize('finance', 'create'), validate(generateSemesterInvoiceBatchSchema), ctrl.generateSemesterInvoiceBatch);
 router.post('/invoices/enrolment', authorize('finance', 'create'), validate(generateEnrolmentInvoiceSchema), ctrl.generateEnrolmentInvoice);
-router.post('/invoices/batch/exam', authorize('finance', 'create'), validate(generateExamFeeInvoiceBatchSchema), ctrl.generateExamFeeInvoiceBatch);
+router.post('/invoices/batch/exam', authorize('finance', 'create'), financeStaffOnly, validate(generateExamFeeInvoiceBatchSchema), ctrl.generateExamFeeInvoiceBatch);
 router.post('/invoices/ad-hoc', authorize('finance', 'create'), validate(generateAdHocInvoiceSchema), ctrl.generateAdHocInvoice);
 
 // Invoices
@@ -589,7 +593,7 @@ router.post('/fee-component-rules/evaluate', authorize('finance', 'read'), valid
 // ── Invoice Generation ─────────────────────────────────────
 router.post('/invoices/semester', authorize('finance', 'create'), validate(generateSemesterInvoiceSchema), ctrl.generateSemesterInvoiceCtrl);
 router.post('/invoices/batch/semester', authorize('finance', 'create'), validate(generateBatchInvoicesSchema), ctrl.generateBatchInvoicesCtrl);
-router.post('/invoices/exam', authorize('finance', 'create'), validate(generateExamFeeInvoiceSchema), ctrl.generateExamFeeInvoiceCtrl);
+router.post('/invoices/exam', authorize('finance', 'create'), financeStaffOnly, validate(generateExamFeeInvoiceSchema), ctrl.generateExamFeeInvoiceCtrl);
 router.post('/invoices/:id/adjust', authorize('finance', 'update'), validate(adjustInvoiceSchema_wf), ctrl.adjustInvoiceCtrl);
 router.post('/invoices/:id/dispute', authorize('finance', 'update'), validate(disputeInvoiceSchema_wf), ctrl.disputeInvoiceCtrl);
 router.post('/invoices/:id/write-off', authorize('finance', 'update'), validate(writeOffInvoiceSchema_wf), ctrl.writeOffInvoiceCtrl);
@@ -807,5 +811,11 @@ router.delete(
   feeConfigRateLimit,
   feeQuotaCtrl.deleteFeeQuota,
 );
+
+// ═══ Session-Aware Examination Fee Operations ════════════════════════
+router.post('/exam-fees/preview', authorize('finance', 'read'), financeStaffOnly, validate(examFeeScopeSchema), ctrl.previewSessionExamFeesCtrl);
+router.post('/exam-fees/generate', authorize('finance', 'create'), financeStaffOnly, validate(examFeeScopeSchema), ctrl.generateBulkSessionExamFeesCtrl);
+router.post('/exam-fees/reconcile', authorize('finance', 'update'), financeStaffOnly, validate(examFeeScopeSchema), ctrl.reconcileSessionPaymentsCtrl);
+router.get('/exam-fees/outstanding', authorize('finance', 'read'), financeStaffOnly, ctrl.getSessionOutstandingFeeReportCtrl);
 
 export default router;

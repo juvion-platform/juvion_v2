@@ -7,6 +7,7 @@ import * as examCfg from './exam-config-controller';
 import * as examSess from './exam-session-controller';
 import * as examPol from './exam-policy-controller';
 import * as examDash from './exam-dashboard-controller';
+import * as examWorkflow from './exam-workflow-controller';
 import * as classExc from './class-exception-controller';
 import {
   createRegulationSchema, updateRegulationSchema,
@@ -105,6 +106,14 @@ import {
   createExamPolicySchema, updateExamPolicyVersionSchema, createExamPolicyVersionSchema,
   examDashboardQuerySchema,
 } from './validation';
+import {
+  createExamNotificationSchema, updateExamNotificationSchema, notifyTransitionSchema,
+  previewExamRegistrationSchema, commitExamRegistrationSchema, transitionRegistrationStatusSchema,
+  evaluateSessionEligibilitySchema, grantEligibilityExceptionSchema,
+  submitSessionCondonationSchema, reviewSessionCondonationSchema,
+  examFeeScopeSchema, examFeeWaiverSchema,
+  createTimetableDraftSchema, autoGenerateTimetableSchema, reviseTimetableSchema, cancelTimetableSchema,
+} from './exam-workflow-validation';
 
 const router = Router();
 router.use(authenticate);
@@ -128,6 +137,29 @@ const authorizeResultTransition = tagRbac(
 /** 012 — staff directories (evaluators' contacts, honoraria): never for students or parents. */
 const staffOnly = (req: Request, res: Response, next: NextFunction) =>
   (req as AuthRequest).authScope?.selfOnly ? res.status(403).json({ error: 'Access denied' }) : next();
+
+const approveExam = authorize('academics', 'approve', { subDomain: 'exams' });
+const updateExam = authorize('academics', 'update', { subDomain: 'exams' });
+const authorizeRegistrationTransition = tagRbac(
+  (req: Request, res: Response, next: NextFunction) =>
+    (req.body?.action === 'approve' ? approveExam : updateExam)(req as AuthRequest, res, next),
+  { module: 'academics', action: 'update', subDomain: 'exams', dynamic: true },
+);
+const authorizeExamPublish = tagRbac(
+  async (req: Request, res: Response, next: NextFunction) => {
+    let passed = false;
+    const probeRes = { status: () => probeRes, json: () => probeRes } as unknown as Response;
+    await approveExam(req as AuthRequest, probeRes, (err?: unknown) => {
+      if (err) return next(err);
+      passed = true;
+      return next();
+    });
+    if (!passed && !res.headersSent) {
+      return updateExam(req as AuthRequest, res, next);
+    }
+  },
+  { module: 'academics', action: 'update', subDomain: 'exams', dynamic: true },
+);
 
 // Dashboard
 router.get('/stats', authorize('academics', 'read', { subDomain: 'structure' }), ctrl.dashboardStats);
@@ -377,7 +409,7 @@ router.delete('/class-exceptions/:id', authenticate, classExc.revokeClassExcepti
 router.post('/condonation-requests', authorize('academics', 'create', { subDomain: 'attendance' }), validate(submitCondonationRequestSchema), ctrl.submitCondonationRequest);
 router.get('/condonation-requests', authorize('academics', 'read', { subDomain: 'exams' }), ctrl.listCondonationRequests);
 router.get('/condonation-requests/:id', authorize('academics', 'read', { subDomain: 'exams' }), ctrl.getCondonationRequest);
-router.put('/condonation-requests/:id/review', authorize('academics', 'update', { subDomain: 'exams' }), validate(reviewCondonationRequestSchema), ctrl.reviewCondonationRequest);
+router.put('/condonation-requests/:id/review', authorize('academics', 'approve', { subDomain: 'exams' }), validate(reviewCondonationRequestSchema), ctrl.reviewCondonationRequest);
 
 // ═══ W02: CIE Computation Engine ═══════════════════════════
 router.post('/internal-assessments/compute-cie', authorize('academics', 'create', { subDomain: 'internal-assessments' }), validate(computeCIESchema), ctrl.computeCIEForOffering);
@@ -513,7 +545,7 @@ router.get('/timetables/:id/conflicts', authorize('academics', 'read', { subDoma
 router.post('/attendance/compute-summary', authorize('academics', 'create', { subDomain: 'attendance' }), ctrl.computeAttendanceSummaryCtrl);
 router.get('/attendance/check-threshold', authorize('academics', 'read', { subDomain: 'attendance' }), ctrl.checkAttendanceThresholdCtrl);
 router.post('/attendance-alerts/generate', authorize('academics', 'create', { subDomain: 'attendance' }), ctrl.generateAttendanceAlertsCtrl);
-router.put('/condonation-requests/:id/resolve', authorize('academics', 'update', { subDomain: 'exams' }), validate(resolveCondonationSchema), ctrl.resolveCondonationCtrl);
+router.put('/condonation-requests/:id/resolve', authorize('academics', 'approve', { subDomain: 'exams' }), validate(resolveCondonationSchema), ctrl.resolveCondonationCtrl);
 
 // ── CIE & Marks ────────────────────────────────────────────
 router.post('/internal-assessments/compute-batch-cie', authorize('academics', 'update', { subDomain: 'internal-assessments' }), ctrl.computeBatchCIECtrl);
@@ -608,5 +640,44 @@ router.get('/exam-config/mooc-subjects/:id', authorize('academics', 'read', { su
 router.post('/exam-config/mooc-subjects', authorize('academics', 'create', { subDomain: 'exams' }), validate(createMoocSubjectSchema), examCfg.createMoocSubject);
 router.put('/exam-config/mooc-subjects/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateMoocSubjectSchema), examCfg.updateMoocSubject);
 router.delete('/exam-config/mooc-subjects/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examCfg.deleteMoocSubject);
+
+// ─── Examination Branch Phase 2 (Notifications, Registrations, Eligibility, Fees, Timetables) ─────
+// Exam Notifications + Juvi Notice Bridge
+router.get('/exams/notifications', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.listExamNotificationsCtrl);
+router.post('/exams/notifications', authorize('academics', 'create', { subDomain: 'exams' }), staffOnly, validate(createExamNotificationSchema), examWorkflow.createExamNotificationCtrl);
+router.put('/exams/notifications/:id', authorize('academics', 'update', { subDomain: 'exams' }), staffOnly, validate(updateExamNotificationSchema), examWorkflow.updateExamNotificationCtrl);
+router.post('/exams/notifications/:id/approve', authorize('academics', 'approve', { subDomain: 'exams' }), staffOnly, validate(notifyTransitionSchema), examWorkflow.approveExamNotificationCtrl);
+router.post('/exams/notifications/:id/publish', authorizeExamPublish, staffOnly, validate(notifyTransitionSchema), examWorkflow.publishExamNotificationCtrl);
+
+// Session-Aware Registrations & Attempt Tracking
+router.get('/exams/registrations', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.listSessionRegistrationsCtrl);
+router.post('/exams/registrations/preview', authorize('academics', 'create', { subDomain: 'exams' }), staffOnly, validate(previewExamRegistrationSchema), examWorkflow.previewExamRegistrationsCtrl);
+router.post('/exams/registrations/commit', authorize('academics', 'create', { subDomain: 'exams' }), staffOnly, validate(commitExamRegistrationSchema), examWorkflow.commitExamRegistrationsCtrl);
+router.post('/exams/registrations/:id/transition', authorizeRegistrationTransition, staffOnly, validate(transitionRegistrationStatusSchema), examWorkflow.transitionSessionRegistrationCtrl);
+router.get('/exams/students/:studentId/attempts', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.getStudentAttemptHistoryCtrl);
+
+// Policy-Pinned Eligibility & Condonation
+router.post('/exams/eligibility/verify', authorize('academics', 'update', { subDomain: 'exams' }), staffOnly, validate(evaluateSessionEligibilitySchema), examWorkflow.verifySessionEligibilityCtrl);
+router.post('/exams/eligibility/:registrationId/exception', authorize('academics', 'approve', { subDomain: 'exams' }), staffOnly, validate(grantEligibilityExceptionSchema), examWorkflow.grantRegistrationExceptionCtrl);
+router.post('/exams/condonations', authorize('academics', 'create', { subDomain: 'exams' }), validate(submitSessionCondonationSchema), examWorkflow.submitSessionCondonationCtrl);
+router.post('/exams/condonations/:id/review', authorize('academics', 'approve', { subDomain: 'exams' }), staffOnly, validate(reviewSessionCondonationSchema), examWorkflow.reviewSessionCondonationCtrl);
+
+// Server-Calculated Idempotent Exam Fees
+router.post('/exams/fees/preview', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, validate(examFeeScopeSchema), examWorkflow.previewSessionExamFeesCtrl);
+router.post('/exams/fees/generate', authorize('academics', 'create', { subDomain: 'exams' }), staffOnly, validate(examFeeScopeSchema), examWorkflow.generateBulkSessionExamFeesCtrl);
+router.post('/exams/fees/reconcile', authorize('academics', 'update', { subDomain: 'exams' }), staffOnly, validate(examFeeScopeSchema), examWorkflow.reconcileSessionPaymentsCtrl);
+router.post('/exams/fees/waiver', authorize('academics', 'approve', { subDomain: 'exams' }), staffOnly, validate(examFeeWaiverSchema), examWorkflow.applySessionFeeWaiverCtrl);
+router.get('/exams/fees/outstanding', authorize('academics', 'read', { subDomain: 'exams' }), staffOnly, examWorkflow.getSessionOutstandingFeeReportCtrl);
+
+// Examination Timetables (Draft -> Approve -> Publish -> Revise/Cancel + Export)
+router.get('/exams/timetables', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.listSessionTimetablesCtrl);
+router.post('/exams/timetables/draft', authorize('academics', 'create', { subDomain: 'exams' }), staffOnly, validate(createTimetableDraftSchema), examWorkflow.createTimetableDraftCtrl);
+router.post('/exams/timetables/auto-generate', authorize('academics', 'create', { subDomain: 'exams' }), staffOnly, validate(autoGenerateTimetableSchema), examWorkflow.autoGenerateTimetableDraftsCtrl);
+router.post('/exams/timetables/:id/approve', authorize('academics', 'approve', { subDomain: 'exams' }), staffOnly, examWorkflow.approveTimetableScheduleCtrl);
+router.post('/exams/timetables/:id/publish', authorize('academics', 'approve', { subDomain: 'exams' }), staffOnly, examWorkflow.publishTimetableScheduleCtrl);
+router.post('/exams/timetables/:id/revise', authorize('academics', 'update', { subDomain: 'exams' }), staffOnly, validate(reviseTimetableSchema), examWorkflow.revisePublishedTimetableCtrl);
+router.post('/exams/timetables/:id/cancel', authorize('academics', 'update', { subDomain: 'exams' }), staffOnly, validate(cancelTimetableSchema), examWorkflow.cancelTimetableScheduleCtrl);
+router.get('/exams/timetables/export/pdf', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.exportSessionTimetablePdfCtrl);
+router.get('/exams/timetables/export/csv', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.exportSessionTimetableCsvCtrl);
 
 export default router;

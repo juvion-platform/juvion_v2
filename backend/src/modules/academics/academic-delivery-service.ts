@@ -30,6 +30,7 @@ import { AppError } from '../../middleware/errorHandler';
 import { attendanceCategory, courseAttendanceFor } from './attendance-formula';
 import { createAuditLog } from '../../shared/audit';
 import { computeGradesForSemester, computeSemesterResults as computeSemesterResultsAuthoritative } from './service';
+import { reviewSessionCondonation } from './exam-eligibility-service';
 import {
   assertStudentVisible, isSelfScoped, lockedStudentIds, overrideReason,
   reopenBoardReviewResults, scopedStudentIds, assertStudentsInScope, intersectStudentIds,
@@ -463,42 +464,25 @@ export async function generateAttendanceAlerts(
 
 
 /**
- * 11. Resolve condonation request
+ * 11. Resolve condonation request — converges to session-aware eligibility engine
+ * without mutating factual AttendanceSummary rows and derives actor from JWT.
  */
 export async function resolveCondonationRequest(
   collegeId: string,
   requestId: string,
-  data: { approved: boolean; approvedBy: string; remarks?: string },
+  data: { approved: boolean; approvedBy?: string; remarks?: string },
   performedBy: string,
+  actorUserId?: string,
+  authScope?: AuthScope,
 ) {
-  const request = await CondonationRequest.findOne({ _id: requestId, collegeId });
-  if (!request) throw new AppError(404, 'Condonation request not found');
-
-  if (request.status !== 'submitted' && request.status !== 'under_review') {
-    throw new AppError(400, 'Request has already been resolved');
-  }
-
-  const oldStatus = request.status;
-  request.status = data.approved ? 'approved' : 'rejected';
-  request.reviewedBy = data.approvedBy as any;
-  request.reviewedAt = new Date();
-  request.reviewRemarks = data.remarks ?? '';
-  if (data.approved) {
-    request.linkedToEligibility = true;
-  }
-  await request.save();
-
-  await createAuditLog({
+  return reviewSessionCondonation(
     collegeId,
-    entityType: 'CondonationRequest',
-    entityId: String(request._id),
-    entityName: `Condonation request ${String(request._id)}`,
-    action: 'update',
-    changes: [{ field: 'status', displayName: 'Status', oldValue: oldStatus, newValue: request.status }],
-    performedBy,
-  });
-
-  return request;
+    requestId,
+    data.approved ? 'approved' : 'rejected',
+    data.remarks,
+    { userId: actorUserId, userName: performedBy },
+    authScope,
+  );
 }
 
 
@@ -825,8 +809,7 @@ export async function promoteStudents(
       console.warn(
         `[promote] year-of-study resolution failed for student=${String(
           r.studentId,
-        )}; defaulting to 1. reason=${
-          err instanceof Error ? err.message : String(err)
+        )}; defaulting to 1. reason=${err instanceof Error ? err.message : String(err)
         }`,
       );
     }
@@ -960,7 +943,7 @@ export async function registerBacklog(
 // ═══════════════════════════════════════════════════════════════
 
 /**
- * 23. Check hall ticket eligibility
+ * 23. Check hall ticket eligibility (internal/unit helper; HTTP routes require examSessionId)
  */
 export async function checkHallTicketEligibility(
   collegeId: string,
@@ -969,7 +952,6 @@ export async function checkHallTicketEligibility(
 ) {
   const reasons: string[] = [];
 
-  // Check attendance for all enrolled courses
   const enrollments = await Enrollment.find({
     collegeId,
     studentId,
@@ -985,7 +967,6 @@ export async function checkHallTicketEligibility(
     }).lean();
 
     if (summary && summary.percentage !== null && summary.percentage < 75) {
-      // Check for approved condonation
       const condonation = await CondonationRequest.findOne({
         collegeId,
         studentId,
@@ -999,7 +980,6 @@ export async function checkHallTicketEligibility(
     }
   }
 
-  // Check financial holds
   const financialHold = await FinancialHold.findOne({
     collegeId,
     studentId,
@@ -1206,9 +1186,9 @@ export async function computeCOAttainment(
 
       const avgPercent = relevantAssessments.length > 0
         ? studentMarks.reduce((sum, m) => {
-            const assess = relevantAssessments.find(a => String(a._id) === String(m.assessmentId));
-            return sum + (assess && assess.maxMarks > 0 ? (m.marksObtained / assess.maxMarks) * 100 : 0);
-          }, 0) / relevantAssessments.length
+          const assess = relevantAssessments.find(a => String(a._id) === String(m.assessmentId));
+          return sum + (assess && assess.maxMarks > 0 ? (m.marksObtained / assess.maxMarks) * 100 : 0);
+        }, 0) / relevantAssessments.length
         : 0;
 
       if (avgPercent >= threshold) studentsAbove++;
@@ -1546,11 +1526,13 @@ export async function getCourseDeliveryProgress(
 export async function getExamCalendar(
   collegeId: string,
   semesterId: string,
+  authScope?: AuthScope,
 ) {
-  const schedules = await ExamSchedule.find({
-    collegeId,
-    semesterId,
-  }).sort({ date: 1 }).populate('courseId').lean();
+  const filter: Record<string, unknown> = { collegeId, semesterId };
+  if (isSelfScoped(authScope)) {
+    filter.status = 'scheduled';
+  }
+  const schedules = await ExamSchedule.find(filter).sort({ date: 1 }).populate('courseId').lean();
 
   return schedules;
 }

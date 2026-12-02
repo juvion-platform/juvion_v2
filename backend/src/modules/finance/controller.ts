@@ -1379,3 +1379,10 @@ export async function confirmVendorPaymentCtrl(req: AuthRequest, res: Response, 
 export async function generateRevenueReportCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.status(201).json(await feeLifecycleService.generateRevenueReport(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
 }
+
+// ── Examination Session Fees (Finance-authorized delegation) ───
+import * as examWorkflow from '../academics/exam-workflow-controller';
+export const previewSessionExamFeesCtrl = examWorkflow.previewSessionExamFeesCtrl;
+export const generateBulkSessionExamFeesCtrl = examWorkflow.generateBulkSessionExamFeesCtrl;
+export const reconcileSessionPaymentsCtrl = examWorkflow.reconcileSessionPaymentsCtrl;
+export const getSessionOutstandingFeeReportCtrl = examWorkflow.getSessionOutstandingFeeReportCtrl;

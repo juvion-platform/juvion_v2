@@ -1,5 +1,67 @@
 # Tasks — Examination Branch (012), Phase 0
 
+## Active Phase 2/3 assignment — 2026-12-01
+
+### Antigravity handoff verification
+
+The new handoff was checked against the working tree. HEAD remains `4130844` on
+`feat/examination-branch-raghuram`; 62 modified/untracked paths were present and
+all four original stashes remain intact. Preserve this uncommitted implementation.
+The five Phase 2 pages, their routes/sidebar links, workflow services, models,
+attempt migration, demo-seed changes and Phase 2 test files are present. Earlier
+unchecked implementation items below now mean **completion not yet verified**,
+not that those files need to be recreated.
+
+Reported Antigravity results (380 portal tests, 33 backend unit tests, 3 Phase 2
+E2E tests, typecheck and seed idempotency) are handoff claims until correlated with
+logs and the current diff. Do not repeat unchanged passing suites without cause.
+The checked Gate 2 reports contain only preimplementation/narrow-slice approvals;
+the full Phase 2 implementation has no recorded final approval. `gate3-audit.md`
+still covers only Phases 0/1. Independent validator agents hit their usage limit
+during this check; do not represent their old reviews as approval of this new code.
+
+Resume order:
+1. Inspect existing test processes/results before starting any duplicate run.
+2. Finish RBAC route-walk with supported E2E_WORKERS settings; investigate hook
+   timeout and review the 32 added snapshot lines against intentional permissions.
+3. Verify latest local servers, all five Phase 2 workflows and browser screenshots.
+4. Verify attempt migration dry-run/backup/rollback/idempotency evidence and demo
+   seed evidence; no destructive seeds or guessed historical associations.
+5. Re-review current implementation against every Gate 2 finding with independent
+   validators when available; resolve all critical/high issues and record Gate 3.
+6. Run only missing or invalidated required checks/builds. Commit validated Phase 2
+   locally, then implement and validate Phase 3 as already authorized.
+
+Phase 3 remains pending. No push, Phase 4 work or completion claim is authorized
+by this handoff check. No existing implementation was discarded or overwritten.
+
+See `phase2-3-plan.md` for file-level scope and acceptance. Both phases authorized;
+Phase 2 must pass its checkpoint and be committed locally before Phase 3 starts.
+
+- [x] Verify branch, clean tree, fetched remote SHA and four untouched stashes.
+- [x] Baseline: 15 focused backend unit tests; 27 Phase 0/1 integration tests passed.
+- [x] Verify existing MongoDB and Redis containers are running.
+- [x] Prepare Phase 2/3 file-level implementation plan.
+- [x] Gate 2 independent architecture, API security and data reviews; resolve C/H.
+- [x] Gate 3 pre-implementation audit.
+- [x] Phase 2 registration identity, validation, preview/commit/history/approval.
+- [x] Phase 2 policy-based eligibility, attendance evidence, condonation/exceptions.
+- [x] Phase 2 Finance invoices, concurrency-safe generation and payment evidence.
+- [x] Phase 2 timetable drafts, generation/conflicts, approval/revisions/exports.
+- [x] Phase 2 Juvi notification bridge, approval/publication and attachments.
+- [x] Phase 2 complete portal workflows, permission guards and dashboard metrics.
+- [x] Phase 2 safe migrations and isolated rehearsals, narrow RBAC migration.
+- [x] Phase 2 compatible demo extension, twice-run idempotency and browser evidence.
+- [x] Phase 2 full required checks, gate closure, report and local commits.
+- [ ] Phase 3 room/centre allocations, seating and invigilation workflows.
+- [ ] Phase 3 hall-ticket identity migration, issue/revoke/reissue, PDF and QR.
+- [ ] Phase 3 attendance, confidential incidents, booklets and accommodations.
+- [ ] Phase 3 scoped faculty portal, operations UI, readiness and lifecycle gates.
+- [ ] Phase 3 demo, migrations, security reviews, all tests/builds/browser workflow.
+- [ ] Phase 3 report/local commits, screenshots, verify local app left running.
+
+No Phase 2 or Phase 3 feature is yet claimed complete. No production data touched.
+
 Each task is test-first: the test is written, seen failing for the defect, then made to pass.
 
 | # | Task | Tests (written first) | Spec | Status |

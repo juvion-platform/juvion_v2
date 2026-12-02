@@ -80,7 +80,7 @@ describe('fix-academics-subdomain-policies', () => {
       expect(rows).toContain('staff|ST-EXAM|create|allow|exams,evaluation,results|true');
       expect(rows).toContain('staff|ST-EXAM|delete|allow|exams,evaluation,results|true');
       expect(rows.some((r) => r.startsWith('staff|ST-EXAM|*|'))).toBe(false);
-      expect(rows).toContain('principal|L-PRIN|approve|allow|results|true');
+      expect(rows).toContain('principal|L-PRIN|approve|allow|exams,results|true');
       expect(rows).toContain('hod|-|approve|deny||true');
       expect(rows).toContain('staff|ST-ACOPS-AC|approve|deny||true');
     }

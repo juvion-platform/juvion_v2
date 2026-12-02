@@ -1,0 +1,278 @@
+import { Types } from 'mongoose';
+import { z } from 'zod';
+
+const objectIdSchema = z
+  .string()
+  .trim()
+  .refine((v) => Types.ObjectId.isValid(v), 'Invalid identifier');
+
+const optionalObjectId = z
+  .union([objectIdSchema, z.literal(''), z.null()])
+  .optional()
+  .transform((v) => (v ? v : undefined));
+
+// ─── Notifications ──────────────────────────────────────────────────────────
+
+const attachmentSchema = z.object({
+  key: z.string().trim().min(1),
+  name: z.string().trim().min(1).max(200),
+  mime: z.string().trim().min(1).max(120),
+  size: z.coerce.number().int().min(1),
+});
+
+export const createExamNotificationSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    title: z.string().trim().min(3, 'Title must be at least 3 characters').max(200),
+    body: z.string().trim().min(5, 'Notification body is required').max(10000),
+    category: z
+      .enum([
+        'announcement',
+        'registration_open',
+        'registration_close',
+        'late_registration',
+        'fee_instructions',
+        'timetable_release',
+        'timetable_revision',
+        'general',
+      ])
+      .default('announcement'),
+    priority: z.enum(['routine', 'important', 'urgent']).default('important'),
+    urgentReason: z.string().trim().max(300).optional(),
+    targetCriteria: z
+      .object({
+        programmeIds: z.array(objectIdSchema).default([]),
+        departmentIds: z.array(objectIdSchema).default([]),
+        semesterIds: z.array(objectIdSchema).default([]),
+      })
+      .default({ programmeIds: [], departmentIds: [], semesterIds: [] }),
+    attachments: z.array(attachmentSchema).default([]),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.priority === 'urgent' && !v.urgentReason?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['urgentReason'],
+        message: 'Urgent notifications require a reason',
+      });
+    }
+  });
+
+export const updateExamNotificationSchema = z
+  .object({
+    title: z.string().trim().min(3).max(200).optional(),
+    body: z.string().trim().min(5).max(10000).optional(),
+    category: z
+      .enum([
+        'announcement',
+        'registration_open',
+        'registration_close',
+        'late_registration',
+        'fee_instructions',
+        'timetable_release',
+        'timetable_revision',
+        'general',
+      ])
+      .optional(),
+    priority: z.enum(['routine', 'important', 'urgent']).optional(),
+    urgentReason: z.string().trim().max(300).optional(),
+    targetCriteria: z
+      .object({
+        programmeIds: z.array(objectIdSchema).default([]),
+        departmentIds: z.array(objectIdSchema).default([]),
+        semesterIds: z.array(objectIdSchema).default([]),
+      })
+      .optional(),
+    attachments: z.array(attachmentSchema).optional(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const notifyTransitionSchema = z
+  .object({
+    reason: z.string().trim().max(300).optional(),
+    office: z.string().trim().max(80).optional(),
+  })
+  .strict();
+
+// ─── Registration ───────────────────────────────────────────────────────────
+
+export const previewExamRegistrationSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    mode: z.enum(['cohort', 'individual', 'backlog', 'improvement']).default('cohort'),
+    studentIds: z.array(objectIdSchema).optional(),
+    programmeId: optionalObjectId,
+    departmentId: optionalObjectId,
+    semesterId: optionalObjectId,
+    courseIds: z.array(objectIdSchema).optional(),
+    entries: z
+      .array(
+        z.object({
+          studentId: objectIdSchema,
+          courseOfferingId: objectIdSchema,
+          semesterId: optionalObjectId,
+        }),
+      )
+      .optional(),
+    allowLateWindow: z.boolean().optional(),
+  })
+  .strict();
+
+export const commitExamRegistrationSchema = previewExamRegistrationSchema.extend({
+  allowLateWindow: z.boolean().default(true),
+});
+
+export const transitionRegistrationStatusSchema = z
+  .object({
+    action: z.enum(['approve', 'reject', 'cancel']),
+    reason: z.string().trim().max(400).optional(),
+    countsTowardAttemptLimit: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if ((v.action === 'reject' || v.action === 'cancel') && (!v.reason || v.reason.length < 3)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reason'],
+        message: 'A reason is required to reject or cancel an exam registration',
+      });
+    }
+  });
+
+// ─── Eligibility & Condonation ──────────────────────────────────────────────
+
+export const evaluateSessionEligibilitySchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    studentId: optionalObjectId,
+    registrationIds: z.array(objectIdSchema).optional(),
+  })
+  .strict();
+
+export const grantEligibilityExceptionSchema = z
+  .object({
+    reason: z.string().trim().min(5, 'Audit reason is required (min 5 characters)').max(500),
+  })
+  .strict();
+
+export const submitSessionCondonationSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    studentId: objectIdSchema,
+    courseOfferingId: objectIdSchema,
+    semesterId: objectIdSchema,
+    reason: z.enum(['medical', 'od', 'family_emergency', 'other']),
+    description: z.string().trim().min(5).max(1000),
+    supportingDocuments: z.array(z.string().trim().max(500)).default([]),
+    classesRequested: z.coerce.number().int().min(1).max(200),
+  })
+  .strict();
+
+export const reviewSessionCondonationSchema = z
+  .object({
+    decision: z.enum(['approved', 'rejected']),
+    reviewRemarks: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+// ─── Exam Fees ──────────────────────────────────────────────────────────────
+
+export const examFeeScopeSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    feeKind: z.enum(['regular', 'supplementary', 'improvement', 'condonation']).optional(),
+    studentIds: z.array(objectIdSchema).optional(),
+    programmeId: optionalObjectId,
+    departmentId: optionalObjectId,
+    dueDate: z
+      .string()
+      .trim()
+      .refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid dueDate format')
+      .optional(),
+  })
+  .strict();
+
+export const examFeeWaiverSchema = z
+  .object({
+    registrationId: optionalObjectId,
+    examSessionId: objectIdSchema,
+    studentId: objectIdSchema,
+    waiverAmount: z.coerce.number().min(0).optional(),
+    fullWaiver: z.boolean().default(false),
+    zeroChargeAuthorized: z.boolean().default(false),
+    reason: z.string().trim().min(5, 'Reason is required for waiver/exemption').max(400),
+  })
+  .strict();
+
+// ─── Timetable ──────────────────────────────────────────────────────────────
+
+const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export const createTimetableDraftSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    semesterId: objectIdSchema,
+    courseId: objectIdSchema,
+    date: z.string().trim().min(8),
+    startTime: z.string().regex(timePattern, 'startTime must be HH:MM (24h)'),
+    endTime: z.string().regex(timePattern, 'endTime must be HH:MM (24h)'),
+    roomId: optionalObjectId,
+    venue: z.string().trim().max(120).optional(),
+    invigilatorIds: z.array(objectIdSchema).default([]),
+    scheduleGroup: z.string().trim().max(40).optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.endTime <= v.startTime) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['endTime'],
+        message: 'endTime must be strictly after startTime',
+      });
+    }
+  });
+
+export const autoGenerateTimetableSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    startDate: z.string().trim().optional(),
+    slots: z
+      .array(
+        z.object({
+          startTime: z.string().regex(timePattern),
+          endTime: z.string().regex(timePattern),
+        }),
+      )
+      .default([
+        { startTime: '09:30', endTime: '12:30' },
+        { startTime: '14:00', endTime: '17:00' },
+      ]),
+    skipWeekends: z.boolean().default(true),
+    courseIds: z.array(objectIdSchema).optional(),
+    roomIds: z.array(objectIdSchema).optional(),
+  })
+  .strict();
+
+export const reviseTimetableSchema = z
+  .object({
+    date: z.string().trim().min(8).optional(),
+    startTime: z.string().regex(timePattern).optional(),
+    endTime: z.string().regex(timePattern).optional(),
+    roomId: optionalObjectId,
+    venue: z.string().trim().max(120).optional(),
+    invigilatorIds: z.array(objectIdSchema).optional(),
+    scheduleGroup: z.string().trim().max(40).optional(),
+    reason: z.string().trim().min(5, 'Revision reason is required').max(400),
+    notifyStudents: z.boolean().default(true),
+  })
+  .strict();
+
+export const cancelTimetableSchema = z
+  .object({
+    reason: z.string().trim().min(5, 'Cancellation reason is required').max(400),
+    notifyStudents: z.boolean().default(true),
+  })
+  .strict();
+

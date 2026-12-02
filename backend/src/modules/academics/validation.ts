@@ -493,8 +493,9 @@ export const checkBulkEligibilitySchema = z.object({
 export const generateExamFeeInvoiceSchema = z.object({
   studentId: z.string().min(1),
   semesterId: z.string().min(1),
+  examSessionId: z.string().optional(),
   examType: z.enum(['regular', 'supplementary', 'improvement']),
-  feeAmount: z.number().positive(),
+  feeAmount: z.number().positive().optional(),
 });
 
 export const createSeatingPlanSchema_w02 = z.object({
@@ -676,7 +677,11 @@ export const submitResultsToJNTUSchema = z.object({
 // ═══ W02 Academic Delivery Schemas ═══════════════════════════
 export const optimizeElectivesSchema = z.object({ semesterId: z.string().min(1), electiveGroupId: z.string().min(1) });
 export const submitCondonationSchema = z.object({ studentId: z.string().min(1), courseOfferingId: z.string().min(1), reason: z.string().min(1), supportingDocUrl: z.string().optional() });
-export const resolveCondonationSchema = z.object({ approved: z.boolean(), approvedBy: z.string().min(1), remarks: z.string().optional() });
+export const resolveCondonationSchema = z.object({
+  approved: z.boolean(),
+  approvedBy: z.string().min(1).optional(),
+  remarks: z.string().optional(),
+});
 export const bulkExternalMarksSchema = z.object({ examScheduleId: z.string().min(1), marks: z.array(z.object({ studentId: z.string(), marksObtained: z.number() })).min(1) });
 export const validateMarksSchema = z.object({ validatedBy: z.string().min(1) });
 export const computeResultsSchema = z.object({ semesterId: z.string().min(1), programmeId: z.string().min(1) });

@@ -28,7 +28,10 @@ export interface IExamPolicyFeeConfig {
   regularFeeAmount: number;
   supplementaryFeePerCourse: number;
   improvementFeePerCourse: number;
+  practicalFeePerCourse?: number;
+  condonationFeeAmount?: number;
   lateFeeAmount: number;
+  feeBasis?: 'flat' | 'per_course' | 'mixed';
   waiverSupported: boolean;
 }
 
@@ -143,7 +146,10 @@ export const DEMO_EXAM_POLICY_DEFAULTS = {
     regularFeeAmount: 1500,
     supplementaryFeePerCourse: 500,
     improvementFeePerCourse: 750,
+    practicalFeePerCourse: 250,
+    condonationFeeAmount: 500,
     lateFeeAmount: 300,
+    feeBasis: 'flat' as const,
     waiverSupported: true,
   },
   approvalHierarchy: ['board_review', 'principal_approval', 'published'],
@@ -246,7 +252,10 @@ const versionSchema = new Schema<IExamPolicyVersion>(
       regularFeeAmount: { type: Number, default: 1500, min: 0 },
       supplementaryFeePerCourse: { type: Number, default: 500, min: 0 },
       improvementFeePerCourse: { type: Number, default: 750, min: 0 },
+      practicalFeePerCourse: { type: Number, min: 0 },
+      condonationFeeAmount: { type: Number, min: 0 },
       lateFeeAmount: { type: Number, default: 300, min: 0 },
+      feeBasis: { type: String, enum: ['flat', 'per_course', 'mixed'] },
       waiverSupported: { type: Boolean, default: true },
     },
     approvalHierarchy: { type: [String], default: ['board_review', 'principal_approval', 'published'] },

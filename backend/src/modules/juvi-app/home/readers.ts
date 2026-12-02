@@ -6,6 +6,7 @@ import { instantOf, ymd } from '../../academics/timetable-date';
 import { Course } from '../../../models/academic-ops/Course';
 import { CourseOffering } from '../../../models/academic-ops/CourseOffering';
 import { Enrollment } from '../../../models/academic-ops/Enrollment';
+import { ExamRegistration } from '../../../models/academic-ops/ExamRegistration';
 import { ExamSchedule } from '../../../models/academic-ops/ExamSchedule';
 import { InternalAssessment } from '../../../models/academic-ops/InternalAssessment';
 import { Invoice } from '../../../models/finance/Invoice';
@@ -313,41 +314,82 @@ export async function assessmentsFor(
     activeSemesterIds(collegeId),
   ]);
   const tz = cfg?.timezone ?? 'Asia/Kolkata';
-  if (semesterIds.length === 0) return [];
-
-  const enrollments = await Enrollment.find({
-    collegeId,
-    studentId: new Types.ObjectId(studentId),
-    status: 'enrolled',
-    semesterId: { $in: semesterIds.map((s) => new Types.ObjectId(s)) },
-  }).select('courseOfferingId').lean<{ courseOfferingId: Types.ObjectId }[]>();
+  const enrollments = semesterIds.length
+    ? await Enrollment.find({
+        collegeId,
+        studentId: new Types.ObjectId(studentId),
+        status: 'enrolled',
+        semesterId: { $in: semesterIds.map((s) => new Types.ObjectId(s)) },
+      }).select('courseOfferingId').lean<{ courseOfferingId: Types.ObjectId }[]>()
+    : [];
   const offeringIds = [...new Set(enrollments.map((e) => String(e.courseOfferingId)))];
-  if (offeringIds.length === 0) return [];
 
-  const offerings = await CourseOffering.find({
-    collegeId, _id: { $in: offeringIds.map((i) => new Types.ObjectId(i)) },
-  }).select('_id courseId semesterId').lean<{ _id: Types.ObjectId; courseId: Types.ObjectId; semesterId: Types.ObjectId }[]>();
+  const offerings = offeringIds.length
+    ? await CourseOffering.find({
+        collegeId, _id: { $in: offeringIds.map((i) => new Types.ObjectId(i)) },
+      }).select('_id courseId semesterId').lean<{ _id: Types.ObjectId; courseId: Types.ObjectId; semesterId: Types.ObjectId }[]>()
+    : [];
   const courseIds = [...new Set(offerings.map((o) => String(o.courseId)))];
 
-  const [assessmentRows, examRows, courseRows] = await Promise.all([
-    InternalAssessment.find({
+  const [assessmentRows, legacyExamRows, sessionRegs, courseRows] = await Promise.all([
+    offeringIds.length
+      ? InternalAssessment.find({
+          collegeId,
+          courseOfferingId: { $in: offeringIds.map((i) => new Types.ObjectId(i)) },
+          status: 'scheduled',
+          date: { $ne: null },
+        }).sort({ date: 1 }).lean<{ _id: Types.ObjectId; courseOfferingId: Types.ObjectId; name: string; date: Date }[]>()
+      : Promise.resolve([]),
+    semesterIds.length && courseIds.length
+      ? ExamSchedule.find({
+          collegeId,
+          semesterId: { $in: semesterIds.map((s) => new Types.ObjectId(s)) },
+          courseId: { $in: courseIds.map((i) => new Types.ObjectId(i)) },
+          status: 'scheduled',
+          $or: [{ examSessionId: null }, { examSessionId: { $exists: false } }],
+        }).sort({ date: 1 }).lean<{ _id: Types.ObjectId; courseId: Types.ObjectId; semesterId: Types.ObjectId; examType: string; date: Date; startTime: string }[]>()
+      : Promise.resolve([]),
+    ExamRegistration.find({
       collegeId,
-      courseOfferingId: { $in: offeringIds.map((i) => new Types.ObjectId(i)) },
-      status: 'scheduled',
-      date: { $ne: null },
-    }).sort({ date: 1 }).lean<{ _id: Types.ObjectId; courseOfferingId: Types.ObjectId; name: string; date: Date }[]>(),
-    ExamSchedule.find({
-      collegeId,
-      semesterId: { $in: semesterIds.map((s) => new Types.ObjectId(s)) },
-      courseId: { $in: courseIds.map((i) => new Types.ObjectId(i)) },
-      status: 'scheduled',
-    }).sort({ date: 1 }).lean<{ _id: Types.ObjectId; courseId: Types.ObjectId; semesterId: Types.ObjectId; examType: string; date: Date; startTime: string }[]>(),
-    Course.find({ collegeId, _id: { $in: courseIds.map((i) => new Types.ObjectId(i)) } })
-      .select('code').lean<{ _id: Types.ObjectId; code: string }[]>(),
+      studentId: new Types.ObjectId(studentId),
+      examSessionId: { $ne: null },
+      status: { $nin: ['rejected', 'cancelled'] },
+    }).select('courseId courseOfferingId examSessionId semesterId').lean<{ courseId?: Types.ObjectId; courseOfferingId: Types.ObjectId; examSessionId: Types.ObjectId; semesterId: Types.ObjectId }[]>(),
+    courseIds.length
+      ? Course.find({ collegeId, _id: { $in: courseIds.map((i) => new Types.ObjectId(i)) } })
+          .select('code').lean<{ _id: Types.ObjectId; code: string }[]>()
+      : Promise.resolve([]),
   ]);
-  const channelByOffering = await courseChannels(collegeId, offeringIds);
 
-  const codeByCourse = new Map(courseRows.map((c) => [String(c._id), c.code]));
+  const extraOfferingIds = [...new Set(sessionRegs.map((r) => String(r.courseOfferingId)).filter((id) => !offeringIds.includes(id)))];
+  const extraOfferings = extraOfferingIds.length
+    ? await CourseOffering.find({ collegeId, _id: { $in: extraOfferingIds.map((i) => new Types.ObjectId(i)) } })
+        .select('_id courseId semesterId')
+        .lean<{ _id: Types.ObjectId; courseId: Types.ObjectId; semesterId: Types.ObjectId }[]>()
+    : [];
+  const allOfferings = [...offerings, ...extraOfferings];
+
+  const sessionExamPairs = sessionRegs.map((reg) => {
+    const off = allOfferings.find((o) => String(o._id) === String(reg.courseOfferingId));
+    const cid = reg.courseId ?? off?.courseId;
+    return cid ? { examSessionId: reg.examSessionId, courseId: cid, offeringId: String(reg.courseOfferingId) } : null;
+  }).filter((p): p is { examSessionId: Types.ObjectId; courseId: Types.ObjectId; offeringId: string } => Boolean(p));
+
+  const sessionExamRows = sessionExamPairs.length
+    ? await ExamSchedule.find({
+        collegeId,
+        status: 'scheduled',
+        $or: sessionExamPairs.map((p) => ({ examSessionId: p.examSessionId, courseId: p.courseId })),
+      }).sort({ date: 1 }).lean<{ _id: Types.ObjectId; courseId: Types.ObjectId; semesterId: Types.ObjectId; examSessionId?: Types.ObjectId; examType: string; date: Date; startTime: string }[]>()
+    : [];
+
+  const extraCourseIds = [...new Set(sessionExamRows.map((r) => String(r.courseId)).filter((id) => !courseIds.includes(id)))];
+  const extraCourses = extraCourseIds.length
+    ? await Course.find({ collegeId, _id: { $in: extraCourseIds.map((i) => new Types.ObjectId(i)) } }).select('code').lean<{ _id: Types.ObjectId; code: string }[]>()
+    : [];
+  const allChannelMap = await courseChannels(collegeId, [...offeringIds, ...extraOfferingIds]);
+
+  const codeByCourse = new Map([...courseRows, ...extraCourses].map((c) => [String(c._id), c.code]));
 
   const items: AssessmentItem[] = [];
   for (const row of assessmentRows) {
@@ -361,26 +403,45 @@ export async function assessmentsFor(
       courseCode,
       title: row.name,
       at: row.date.toISOString(),
-      channelId: channelByOffering.get(offeringId),
+      channelId: allChannelMap.get(offeringId),
     });
   }
-  for (const row of examRows) {
-    // An exam is scheduled per (semester, course); attach it to the matching offering.
+  const labelForExamType = (t: string) =>
+    t === 'regular' ? 'End Semester Exam'
+      : t === 'supplementary' ? 'Supplementary Exam'
+      : t === 'improvement' ? 'Improvement Exam'
+      : t === 'practical' ? 'Practical Exam'
+      : 'Mid-Term Exam';
+
+  for (const row of legacyExamRows) {
+    // Legacy un-sessioned exam is matched per (semester, course) enrollment.
     const offering = offerings.find(
       (o) => String(o.courseId) === String(row.courseId) && String(o.semesterId) === String(row.semesterId),
     );
     if (!offering) continue;
-    const name = row.examType === 'regular' ? 'End Semester Exam'
-      : row.examType === 'supplementary' ? 'Supplementary Exam'
-      : 'Improvement Exam';
     items.push({
       id: String(row._id),
       kind: 'exam',
       offeringId: String(offering._id),
       courseCode: codeByCourse.get(String(row.courseId)) ?? '',
-      title: `${name} (${row.startTime})`,
+      title: `${labelForExamType(row.examType)} (${row.startTime})`,
       at: instantOf(ymd(row.date, tz), row.startTime, tz).toISOString(),
-      channelId: channelByOffering.get(String(offering._id)),
+      channelId: allChannelMap.get(String(offering._id)),
+    });
+  }
+  for (const row of sessionExamRows) {
+    const pair = sessionExamPairs.find(
+      (p) => String(p.examSessionId) === String(row.examSessionId) && String(p.courseId) === String(row.courseId),
+    );
+    if (!pair) continue;
+    items.push({
+      id: String(row._id),
+      kind: 'exam',
+      offeringId: pair.offeringId,
+      courseCode: codeByCourse.get(String(row.courseId)) ?? '',
+      title: `${labelForExamType(row.examType)} (${row.startTime})`,
+      at: instantOf(ymd(row.date, tz), row.startTime, tz).toISOString(),
+      channelId: allChannelMap.get(pair.offeringId),
     });
   }
 

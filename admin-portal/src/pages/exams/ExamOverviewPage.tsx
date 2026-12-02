@@ -445,10 +445,10 @@ export default function ExamOverviewPage() {
           </div>
           <button
             type="button"
-            onClick={() => navigate('/academics/exam-schedules')}
+            onClick={() => navigate('/exams/timetable')}
             className="text-xs font-medium text-primary-600 hover:underline"
           >
-            Open legacy schedule list →
+            Manage examination timetable →
           </button>
         </div>
         <DataTable

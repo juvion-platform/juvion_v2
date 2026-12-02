@@ -460,7 +460,10 @@ const policyFeeConfigSchema = z.object({
   regularFeeAmount: z.coerce.number().min(0).max(100000).default(DEMO_EXAM_POLICY_DEFAULTS.feeConfig.regularFeeAmount),
   supplementaryFeePerCourse: z.coerce.number().min(0).max(50000).default(DEMO_EXAM_POLICY_DEFAULTS.feeConfig.supplementaryFeePerCourse),
   improvementFeePerCourse: z.coerce.number().min(0).max(50000).default(DEMO_EXAM_POLICY_DEFAULTS.feeConfig.improvementFeePerCourse),
+  practicalFeePerCourse: z.coerce.number().min(0).max(50000).optional(),
+  condonationFeeAmount: z.coerce.number().min(0).max(50000).optional(),
   lateFeeAmount: z.coerce.number().min(0).max(50000).default(DEMO_EXAM_POLICY_DEFAULTS.feeConfig.lateFeeAmount),
+  feeBasis: z.enum(['flat', 'per_course', 'mixed']).optional(),
   waiverSupported: z.boolean().default(true),
 });
 

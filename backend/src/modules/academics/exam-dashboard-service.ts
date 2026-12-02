@@ -1,3 +1,4 @@
+import { paidPaiseByInvoice, toPaise } from './exam-payment-evidence';
 import { Types } from 'mongoose';
 import type { AuthScope } from '../../shared/rbac/types';
 import { Semester } from '../../models/academic-structure/Semester';
@@ -15,6 +16,8 @@ import { ExternalMark } from '../../models/academic-ops/ExternalMark';
 import { SemesterResult } from '../../models/academic-ops/SemesterResult';
 import { RevaluationRequest } from '../../models/academic-ops/RevaluationRequest';
 import { CondonationRequest } from '../../models/academic-ops/CondonationRequest';
+import { ExamNotification } from '../../models/academic-ops/ExamNotification';
+import { Invoice } from '../../models/finance/Invoice';
 import { ExamRoom } from '../../models/academic-ops/ExamRoom';
 import { Evaluator } from '../../models/academic-ops/Evaluator';
 import { GradeTemplate } from '../../models/academic-ops/GradeTemplate';
@@ -63,13 +66,25 @@ function emptyDashboard(scopedDepartmentIds: string[] | null) {
       publishedResults: 0,
       revaluationRequests: 0,
       pendingRevaluations: 0,
+      notificationCount: 0,
+      publishedNotifications: 0,
+      draftNotifications: 0,
+      condonationSubmitted: 0,
+      condonationApproved: 0,
+      condonationRejected: 0,
+      publishedSchedulesCount: 0,
+      draftSchedulesCount: 0,
+      examFeeTotalBilled: 0,
+      examFeeTotalCollected: 0,
+      examFeeTotalOutstanding: 0,
     },
     sessionsOverview: [],
     readiness: [
       { key: 'registration', label: 'Registration', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 approved of 0 registrations' },
       { key: 'eligibility', label: 'Eligibility Verification', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 eligible of 0 registrations' },
       { key: 'fee_clearance', label: 'Exam Fee Clearance', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 fee-cleared of 0 registrations' },
-      { key: 'timetable', label: 'Timetable Schedules', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 schedules configured' },
+      { key: 'notifications', label: 'Exam Notifications', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 published of 0 notifications' },
+      { key: 'timetable', label: 'Timetable Schedules', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 published of 0 schedules' },
       { key: 'hall_tickets', label: 'Hall Tickets', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 issued of 0 eligible registrations' },
       { key: 'evaluation', label: 'Marks & Evaluation', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 validated of 0 external marks' },
       { key: 'results_processing', label: 'Results Publication', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 published of 0 semester results' },
@@ -223,6 +238,19 @@ export async function getExamDashboard(
   const resultFilter = recordFilter({});
   const revalFilter = recordFilter({ hasCourse: true, examTypeField: 'examType' });
   const condonationFilter = recordFilter({});
+  const notifFilter: Record<string, unknown> = { collegeId: collegeOid };
+  if (filters.examSessionId) notifFilter.examSessionId = toOid(filters.examSessionId);
+  if (effectiveDeptIds) {
+    notifFilter['targetCriteria.departmentIds'] = { $in: effectiveDeptIds.map(toOid) };
+  }
+  const examInvoiceFilter: Record<string, unknown> = {
+    collegeId: collegeOid,
+    type: 'fee',
+    status: { $nin: ['initializing', 'draft', 'cancelled', 'written_off'] },
+    $or: [{ examSessionId: { $exists: true, $ne: null } }, { examType: { $in: coreExamTypes } }],
+  };
+  if (filters.examSessionId) examInvoiceFilter.examSessionId = toOid(filters.examSessionId);
+  if (studentIdList !== null) examInvoiceFilter.studentId = { $in: studentIdList };
 
   const now = new Date();
 
@@ -232,6 +260,8 @@ export async function getExamDashboard(
     allMatchingSessions,
     upcomingExamsCount,
     totalSchedulesCount,
+    publishedSchedulesCount,
+    draftSchedulesCount,
     upcomingSchedules,
     regRows,
     hallTicketsGenerated,
@@ -242,6 +272,9 @@ export async function getExamDashboard(
     totalResults,
     revaluationRequests,
     pendingRevaluations,
+    notificationRows,
+    condonationRows,
+    examInvoices,
     roomCount,
     evaluatorCount,
     gradeTemplateCount,
@@ -264,15 +297,17 @@ export async function getExamDashboard(
       .populate('regulationId', 'code name')
       .lean(),
     ExamSchedule.countDocuments({ ...schedFilter, status: 'scheduled', date: { $gte: now } }),
-    ExamSchedule.countDocuments(schedFilter),
+    ExamSchedule.countDocuments({ ...schedFilter, status: { $ne: 'cancelled' } }),
+    ExamSchedule.countDocuments({ ...schedFilter, status: 'scheduled' }),
+    ExamSchedule.countDocuments({ ...schedFilter, status: { $in: ['draft', 'approved'] } }),
     ExamSchedule.find({ ...schedFilter, status: 'scheduled' })
       .sort({ date: 1 })
       .limit(8)
       .populate('courseId', 'code name')
       .populate('semesterId', 'number year')
       .lean(),
-    ExamRegistration.find(regFilter)
-      .select('studentId courseOfferingId semesterId examType isEligible status feeClearanceStatus attendanceClearance')
+    ExamRegistration.find({ ...regFilter, status: { $ne: 'cancelled' } })
+      .select('studentId courseOfferingId semesterId examType isEligible status feeClearanceStatus attendanceClearance eligibilityStatus')
       .lean(),
     HallTicket.countDocuments(htFilter),
     HallTicket.countDocuments({ ...htFilter, status: 'issued' }),
@@ -287,6 +322,9 @@ export async function getExamDashboard(
       ...revalFilter,
       status: { $in: ['submitted', 'forwarded_to_university', 'under_review'] },
     }),
+    ExamNotification.find(notifFilter).select('status').lean(),
+    CondonationRequest.find(condonationFilter).select('status').lean(),
+    Invoice.find(examInvoiceFilter).select('studentId totalAmount netPayable status').lean(),
     ExamRoom.countDocuments({ collegeId: collegeOid, status: 'active' }),
     Evaluator.countDocuments({ collegeId: collegeOid, status: 'active' }),
     GradeTemplate.countDocuments({ collegeId: collegeOid, status: 'active' }),
@@ -364,10 +402,19 @@ export async function getExamDashboard(
   const validatedMarksCount = enteredMarkRows.filter((m) => Boolean(m.validatedAt)).length;
   const pendingMarksVerification = Math.max(0, enteredMarksCount - validatedMarksCount);
 
-  const condonationPending = await CondonationRequest.countDocuments({
-    ...condonationFilter,
-    status: { $in: ['submitted', 'under_review'] },
-  });
+  const condonationPending = condonationRows.filter((c) => ['submitted', 'under_review'].includes(c.status)).length;
+  const condonationApproved = condonationRows.filter((c) => c.status === 'approved').length;
+  const condonationRejected = condonationRows.filter((c) => c.status === 'rejected').length;
+
+  const notificationCount = notificationRows.length;
+  const publishedNotifications = notificationRows.filter((n) => n.status === 'published').length;
+  const draftNotifications = notificationRows.filter((n) => n.status === 'draft').length;
+
+  const paidByInvoice = await paidPaiseByInvoice(collegeId, examInvoices);
+  const examFeeTotalBilled = examInvoices.reduce((sum, inv) => sum + toPaise(inv.netPayable ?? inv.totalAmount), 0) / 100;
+  const examFeeTotalCollected = examInvoices.reduce((sum, inv) => sum + (paidByInvoice.get(String(inv._id)) ?? 0), 0) / 100;
+  const examFeeTotalOutstanding = examInvoices.reduce((sum, inv) => sum + Math.max(0,
+    toPaise(inv.netPayable ?? inv.totalAmount) - (paidByInvoice.get(String(inv._id)) ?? 0)), 0) / 100;
 
   // Per-session live metrics for overview table (respecting student / course scope when narrowed)
   const sessionIds = allMatchingSessions.map((s) => s._id);
@@ -455,17 +502,27 @@ export async function getExamDashboard(
       completed: feeClearedRegistrations,
       total: activeRegistrations,
       percent: pct(feeClearedRegistrations, activeRegistrations),
-      detail: `${feeClearedRegistrations} cleared of ${activeRegistrations} active registration records`,
+      detail: `${feeClearedRegistrations} cleared of ${activeRegistrations} active records (₹${examFeeTotalCollected.toLocaleString('en-IN')} / ₹${examFeeTotalBilled.toLocaleString('en-IN')})`,
+    },
+    {
+      key: 'notifications',
+      label: 'Exam Notifications',
+      status: stageStatus(publishedNotifications, notificationCount),
+      available: true,
+      completed: publishedNotifications,
+      total: notificationCount,
+      percent: pct(publishedNotifications, notificationCount),
+      detail: `${publishedNotifications} published to Juvi of ${notificationCount} notification(s)`,
     },
     {
       key: 'timetable',
       label: 'Timetable Schedules',
-      status: totalSchedulesCount > 0 ? 'ready' : 'not_started',
+      status: stageStatus(publishedSchedulesCount, totalSchedulesCount),
       available: true,
-      completed: totalSchedulesCount,
+      completed: publishedSchedulesCount,
       total: totalSchedulesCount,
-      percent: totalSchedulesCount > 0 ? 100 : 0,
-      detail: `${totalSchedulesCount} scheduled exam papers (${upcomingExamsCount} future)`,
+      percent: pct(publishedSchedulesCount, totalSchedulesCount),
+      detail: `${publishedSchedulesCount} published (${draftSchedulesCount} draft/approved) exam papers (${upcomingExamsCount} future)`,
     },
     {
       key: 'hall_tickets',
@@ -639,6 +696,17 @@ export async function getExamDashboard(
       publishedResults,
       revaluationRequests,
       pendingRevaluations,
+      notificationCount,
+      publishedNotifications,
+      draftNotifications,
+      condonationSubmitted: condonationPending,
+      condonationApproved,
+      condonationRejected,
+      publishedSchedulesCount,
+      draftSchedulesCount,
+      examFeeTotalBilled,
+      examFeeTotalCollected,
+      examFeeTotalOutstanding,
     },
     sessionsOverview,
     readiness,

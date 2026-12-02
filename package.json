@@ -3,7 +3,11 @@
   "version": "2.0.0",
   "private": true,
   "description": "Juvion v2 — Indian College ERP Platform",
-  "workspaces": ["backend", "admin-portal", "e2e"],
+  "workspaces": [
+    "backend",
+    "admin-portal",
+    "e2e"
+  ],
   "scripts": {
     "dev": "npm run dev --workspaces --if-present",
     "dev:backend": "npm run dev -w backend",
@@ -17,5 +21,7 @@
     "seed:demo": "npm run seed:demo -w backend --",
     "seed:exam-demo": "npm run seed:exam-demo -w backend --"
   },
-  "engines": { "node": ">=20.0.0" }
+  "engines": {
+    "node": ">=20.0.0"
+  }
 }

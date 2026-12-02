@@ -422,7 +422,7 @@ export async function reconcileAnnualRevenue(
       $match: {
         collegeId: collegeOid,
         issuedDate: dateFilter,
-        status: { $ne: 'cancelled' },
+        status: { $nin: ['cancelled', 'written_off', 'initializing'] },
       },
     },
     { $group: { _id: null, total: { $sum: { $ifNull: ['$netPayable', '$totalAmount'] } } } },
