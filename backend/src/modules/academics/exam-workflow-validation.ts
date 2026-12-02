@@ -276,3 +276,194 @@ export const cancelTimetableSchema = z
   })
   .strict();
 
+// ═══ Phase 3 Schemas: Centres, Seating, Invigilation, Hall Tickets, Operations ═══
+
+export const allocateSessionCentresSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    centreTemplateId: optionalObjectId,
+    allocations: z
+      .array(
+        z.object({
+          examRoomId: objectIdSchema,
+          allocatedCapacity: z.number().int().min(1).max(2000).optional(),
+          invigilatorsRequired: z.number().int().min(0).max(20).optional(),
+          accessible: z.boolean().optional(),
+          accessibilityNotes: z.string().trim().max(300).optional(),
+        }),
+      )
+      .max(200)
+      .optional(),
+  })
+  .strict();
+
+export const generateSeatingSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    examScheduleId: objectIdSchema,
+    roomIds: z.array(objectIdSchema).max(200).optional(),
+    respectAccommodations: z.boolean().default(true),
+  })
+  .strict();
+
+export const swapSeatsSchema = z
+  .object({
+    fromPlanId: objectIdSchema,
+    fromSeatNumber: z.string().trim().min(1).max(30),
+    toPlanId: objectIdSchema,
+    toSeatNumber: z.string().trim().min(1).max(30),
+    reason: z.string().trim().min(3, 'Swap reason is required').max(300),
+  })
+  .strict();
+
+export const generateInvigilationSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    examScheduleId: objectIdSchema,
+    maxDutiesPerFaculty: z.number().int().min(1).max(20).default(4),
+  })
+  .strict();
+
+export const assignOrReplaceDutySchema = z
+  .object({
+    examScheduleId: objectIdSchema,
+    roomName: z.string().trim().min(1).max(120),
+    oldFacultyId: optionalObjectId,
+    newFacultyId: objectIdSchema,
+    role: z.enum(['chief', 'assistant', 'flying_squad']).default('assistant'),
+    reason: z.string().trim().min(3, 'Assignment/replacement reason is required').max(300),
+  })
+  .strict();
+
+export const publishInvigilationSchema = z
+  .object({
+    notifyFaculty: z.boolean().default(true),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const generateHallTicketsPhase3Schema = z
+  .object({
+    examSessionId: objectIdSchema,
+    studentIds: z.array(objectIdSchema).max(2000).optional(),
+    issueImmediately: z.boolean().default(false),
+  })
+  .strict();
+
+export const issueHallTicketsSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    ticketIds: z.array(objectIdSchema).max(2000).optional(),
+  })
+  .strict();
+
+export const hallTicketReasonSchema = z
+  .object({
+    reason: z.string().trim().min(3, 'Reason is required').max(500),
+  })
+  .strict();
+
+export const saveAttendanceSchema = z
+  .object({
+    examScheduleId: objectIdSchema,
+    entries: z
+      .array(
+        z.object({
+          studentId: objectIdSchema,
+          status: z.enum(['present', 'absent', 'malpractice', 'withheld', 'excused']),
+          remarks: z.string().trim().max(300).optional(),
+        }),
+      )
+      .min(1)
+      .max(2000),
+  })
+  .strict();
+
+export const finalizeAttendanceSchema = z
+  .object({
+    examScheduleId: objectIdSchema,
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const correctAttendanceSchema = z
+  .object({
+    studentId: objectIdSchema,
+    toStatus: z.enum(['present', 'absent', 'malpractice', 'withheld', 'excused']),
+    reason: z.string().trim().min(3, 'Correction reason is required').max(500),
+  })
+  .strict();
+
+export const reportIncidentSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    examScheduleId: objectIdSchema,
+    studentId: objectIdSchema,
+    roomName: z.string().trim().max(120).optional(),
+    severity: z.enum(['low', 'medium', 'high', 'critical']).default('medium'),
+    category: z.enum(['impersonation', 'copying', 'electronic_device', 'disturbance', 'other']),
+    description: z.string().trim().min(5, 'Incident description is required').max(2000),
+    seizedItems: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const reviewIncidentSchema = z
+  .object({
+    status: z.enum(['under_review', 'resolved', 'dismissed']),
+    committeeDecision: z.string().trim().max(2000).optional(),
+    actionRecommended: z.enum(['none', 'warning', 'refer_to_committee']).default('none'),
+  })
+  .strict();
+
+export const issueBookletBundleSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    examScheduleId: objectIdSchema,
+    roomId: optionalObjectId,
+    roomName: z.string().trim().min(1).max(120),
+    seriesPrefix: z.string().trim().min(1).max(16),
+    serialStart: z.number().int().min(1),
+    serialEnd: z.number().int().min(1),
+  })
+  .strict()
+  .refine((v) => v.serialEnd >= v.serialStart && v.serialEnd - v.serialStart + 1 <= 2000, {
+    message: 'Serial range must be valid (1 to 2000 booklets per bundle)',
+  });
+
+export const recordBookletUsageSchema = z
+  .object({
+    serialNumbers: z.array(z.number().int().min(1)).min(1).max(500),
+    status: z.enum(['issued', 'returned', 'damaged', 'missing']),
+    studentId: optionalObjectId,
+    remarks: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const reconcileBookletSchema = z
+  .object({
+    reconciliationNotes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const createAccommodationSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    studentId: objectIdSchema,
+    arrangementType: z.enum(['scribe', 'extra_time_minutes', 'ground_floor_room', 'enlarged_print', 'separate_room', 'assistive_device']),
+    extraMinutes: z.number().int().min(0).max(180).optional(),
+    scribeName: z.string().trim().max(120).optional(),
+    assignedRoomId: optionalObjectId,
+    operationalInstructions: z.string().trim().max(500).optional(),
+    medicalReferenceCode: z.string().trim().max(100).optional(),
+  })
+  .strict();
+
+export const decideAccommodationSchema = z
+  .object({
+    decision: z.enum(['approved', 'rejected']),
+    assignedRoomId: optionalObjectId,
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+

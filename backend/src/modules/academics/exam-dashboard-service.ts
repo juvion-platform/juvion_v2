@@ -22,6 +22,13 @@ import { ExamRoom } from '../../models/academic-ops/ExamRoom';
 import { Evaluator } from '../../models/academic-ops/Evaluator';
 import { GradeTemplate } from '../../models/academic-ops/GradeTemplate';
 import { SignatureType } from '../../models/academic-ops/SignatureType';
+import { ExamCentreAllocation } from '../../models/academic-ops/ExamCentreAllocation';
+import { SeatingPlan } from '../../models/academic-ops/SeatingPlan';
+import { InvigilationRoster } from '../../models/academic-ops/InvigilationRoster';
+import { ExamAttendance } from '../../models/academic-ops/ExamAttendance';
+import { ExamIncident } from '../../models/academic-ops/ExamIncident';
+import { ExamBooklet } from '../../models/academic-ops/ExamBooklet';
+import { ExamAccommodation } from '../../models/academic-ops/ExamAccommodation';
 
 export interface ExamDashboardFilters {
   academicYearId?: string;
@@ -77,6 +84,14 @@ function emptyDashboard(scopedDepartmentIds: string[] | null) {
       examFeeTotalBilled: 0,
       examFeeTotalCollected: 0,
       examFeeTotalOutstanding: 0,
+      allocatedRoomsCount: 0,
+      publishedSeatingCount: 0,
+      publishedRostersCount: 0,
+      finalizedAttendanceCount: 0,
+      openIncidentsCount: 0,
+      reconciledBookletsCount: 0,
+      unreconciledBookletsCount: 0,
+      approvedAccommodationsCount: 0,
     },
     sessionsOverview: [],
     readiness: [
@@ -88,7 +103,9 @@ function emptyDashboard(scopedDepartmentIds: string[] | null) {
       { key: 'hall_tickets', label: 'Hall Tickets', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 issued of 0 eligible registrations' },
       { key: 'evaluation', label: 'Marks & Evaluation', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 validated of 0 external marks' },
       { key: 'results_processing', label: 'Results Publication', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 published of 0 semester results' },
-      { key: 'seating_question_papers', label: 'Seating & Question Paper Vault', status: 'unavailable', available: false, completed: 0, total: 0, percent: null, detail: 'Detailed seating & confidential paper workflows unlock in Phase 3 / Phase 4' },
+      { key: 'seating_invigilation', label: 'Centres, Seating & Invigilation', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 room(s) allocated · 0 seating finalized' },
+      { key: 'exam_day_operations', label: 'Attendance, Incidents & Booklets', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 attendance finalized · 0 booklets reconciled' },
+      { key: 'question_papers', label: 'Question Paper Vault', status: 'unavailable', available: false, completed: 0, total: 0, percent: null, detail: 'Confidential question paper workflows unlock in Phase 4' },
     ],
     upcomingSchedules: [],
     actionItems: [],
@@ -253,6 +270,20 @@ export async function getExamDashboard(
   if (studentIdList !== null) examInvoiceFilter.studentId = { $in: studentIdList };
 
   const now = new Date();
+  const sessionIdObj = filters.examSessionId && Types.ObjectId.isValid(filters.examSessionId)
+    ? toOid(filters.examSessionId)
+    : null;
+
+  const [scopedSchedRows, scopedSessRows] = await Promise.all([
+    ExamSchedule.find({ ...schedFilter, status: { $ne: 'cancelled' } }).select('_id').lean(),
+    sessionIdObj
+      ? Promise.resolve([{ _id: sessionIdObj }])
+      : ExamSession.find(sessionQuery).select('_id').lean(),
+  ]);
+  const scopedSchedIds = scopedSchedRows.map((s) => s._id);
+  const scopedSessionIds = scopedSessRows.map((s) => s._id);
+  const opsScheduleFilter = { examScheduleId: { $in: scopedSchedIds } };
+  const opsSessionFilter = { examSessionId: { $in: scopedSessionIds } };
 
   const [
     activeExamSessions,
@@ -283,6 +314,14 @@ export async function getExamDashboard(
     activePolicies,
     draftPoliciesWithIncompleteGrading,
     unlinkedCounts,
+    allocatedRoomsCount,
+    publishedSeatingCount,
+    publishedRostersCount,
+    finalizedAttendanceCount,
+    openIncidentsCount,
+    reconciledBookletsCount,
+    unreconciledBookletsCount,
+    approvedAccommodationsCount,
   ] = await Promise.all([
     ExamSession.countDocuments({
       ...sessionQuery,
@@ -338,6 +377,24 @@ export async function getExamDashboard(
       ExternalMark.countDocuments({ collegeId: collegeOid, examSessionId: { $exists: false } }),
       SemesterResult.countDocuments({ collegeId: collegeOid, examSessionId: { $exists: false } }),
     ]),
+    ExamCentreAllocation.countDocuments({ collegeId: collegeOid, ...opsSessionFilter, status: 'allocated' }),
+    SeatingPlan.countDocuments({ collegeId: collegeOid, ...opsScheduleFilter, status: 'published' }),
+    InvigilationRoster.countDocuments({ collegeId: collegeOid, ...opsScheduleFilter, status: 'published' }),
+    ExamAttendance.countDocuments({ collegeId: collegeOid, ...opsScheduleFilter, finalized: true }),
+    ExamIncident.countDocuments({
+      collegeId: collegeOid,
+      ...opsScheduleFilter,
+      ...(studentIdList !== null ? { studentId: { $in: studentIdList } } : {}),
+      status: { $in: ['reported', 'under_review'] },
+    }),
+    ExamBooklet.countDocuments({ collegeId: collegeOid, ...opsScheduleFilter, reconciled: true }),
+    ExamBooklet.countDocuments({ collegeId: collegeOid, ...opsScheduleFilter, reconciled: false }),
+    ExamAccommodation.countDocuments({
+      collegeId: collegeOid,
+      ...opsSessionFilter,
+      ...(studentIdList !== null ? { studentId: { $in: studentIdList } } : {}),
+      status: 'approved',
+    }),
   ]);
 
   const totalRegistrations = regRows.length;
@@ -555,14 +612,34 @@ export async function getExamDashboard(
       detail: `${publishedResults} published of ${totalResults} semester results`,
     },
     {
-      key: 'seating_question_papers',
-      label: 'Seating & Question Paper Vault',
+      key: 'seating_invigilation',
+      label: 'Centres, Seating & Invigilation',
+      status: stageStatus(publishedSeatingCount, totalSchedulesCount),
+      available: true,
+      completed: publishedSeatingCount,
+      total: totalSchedulesCount,
+      percent: pct(publishedSeatingCount, totalSchedulesCount),
+      detail: `${allocatedRoomsCount} room(s) allocated · ${publishedSeatingCount} seating plan(s) finalized · ${publishedRostersCount} invigilation roster(s) published`,
+    },
+    {
+      key: 'exam_day_operations',
+      label: 'Attendance, Incidents & Booklets',
+      status: stageStatus(finalizedAttendanceCount, totalSchedulesCount),
+      available: true,
+      completed: finalizedAttendanceCount,
+      total: totalSchedulesCount,
+      percent: pct(finalizedAttendanceCount, totalSchedulesCount),
+      detail: `${finalizedAttendanceCount} attendance sheet(s) finalized · ${reconciledBookletsCount}/${reconciledBookletsCount + unreconciledBookletsCount} booklet bundles reconciled · ${openIncidentsCount} open incident(s)`,
+    },
+    {
+      key: 'question_papers',
+      label: 'Question Paper Vault',
       status: 'unavailable' as const,
       available: false,
       completed: 0,
       total: 0,
       percent: null,
-      detail: 'Detailed automatic seating & confidential question paper storage workflows are scheduled for Phase 3 & Phase 4',
+      detail: 'Confidential question paper submission, moderation & encrypted storage are scheduled for Phase 4',
     },
   ];
 
@@ -707,6 +784,14 @@ export async function getExamDashboard(
       examFeeTotalBilled,
       examFeeTotalCollected,
       examFeeTotalOutstanding,
+      allocatedRoomsCount,
+      publishedSeatingCount,
+      publishedRostersCount,
+      finalizedAttendanceCount,
+      openIncidentsCount,
+      reconciledBookletsCount,
+      unreconciledBookletsCount,
+      approvedAccommodationsCount,
     },
     sessionsOverview,
     readiness,

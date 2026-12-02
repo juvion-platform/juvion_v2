@@ -842,10 +842,10 @@ export async function createSeatingPlan(req: AuthRequest, res: Response, next: N
   try { res.status(201).json(await svc.createSeatingPlan(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
 }
 export async function updateSeatingPlan(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.updateSeatingPlan(req.collegeId!, req.params.id as string, req.body, who(req))); } catch (e) { next(e); }
+  try { res.json(await svc.updateSeatingPlan(req.collegeId!, req.params.id as string, req.body, who(req), req.authScope)); } catch (e) { next(e); }
 }
 export async function deleteSeatingPlan(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.deleteSeatingPlan(req.collegeId!, req.params.id as string, who(req))); } catch (e) { next(e); }
+  try { res.json(await svc.deleteSeatingPlan(req.collegeId!, req.params.id as string, who(req), req.authScope)); } catch (e) { next(e); }
 }
 
 export async function listInvigilationRosters(req: AuthRequest, res: Response, next: NextFunction) {
@@ -858,10 +858,10 @@ export async function createInvigilationRoster(req: AuthRequest, res: Response, 
   try { res.status(201).json(await svc.createInvigilationRoster(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
 }
 export async function updateInvigilationRoster(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.updateInvigilationRoster(req.collegeId!, req.params.id as string, req.body, who(req))); } catch (e) { next(e); }
+  try { res.json(await svc.updateInvigilationRoster(req.collegeId!, req.params.id as string, req.body, who(req), req.authScope)); } catch (e) { next(e); }
 }
 export async function deleteInvigilationRoster(req: AuthRequest, res: Response, next: NextFunction) {
-  try { res.json(await svc.deleteInvigilationRoster(req.collegeId!, req.params.id as string, who(req))); } catch (e) { next(e); }
+  try { res.json(await svc.deleteInvigilationRoster(req.collegeId!, req.params.id as string, who(req), req.authScope)); } catch (e) { next(e); }
 }
 
 // ═══ W02: Hall Tickets ══════════════════════════════════════
@@ -1229,11 +1229,21 @@ export async function registerBacklogCtrl(req: AuthRequest, res: Response, next:
       );
     } catch (e) { next(e); }
   }
-  export async function generateSeatingPlanCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-    try { res.status(201).json(await deliveryService.generateSeatingPlan(req.collegeId!, req.params.id as string, req.body, who(req), actorPerson(req))); } catch (e) { next(e); }
+  export async function generateSeatingPlanCtrl(_req: AuthRequest, _res: Response, next: NextFunction) {
+    next(
+      new AppError(
+        409,
+        'Legacy un-sessioned seating plan generation is disabled; use POST /api/academics/exams/seating/generate with an examSessionId',
+      ),
+    );
   }
-  export async function assignInvigilationCtrl(req: AuthRequest, res: Response, next: NextFunction) {
-    try { res.status(201).json(await deliveryService.assignInvigilationDuty(req.collegeId!, req.params.id as string, req.body, who(req), actorPerson(req))); } catch (e) { next(e); }
+  export async function assignInvigilationCtrl(_req: AuthRequest, _res: Response, next: NextFunction) {
+    next(
+      new AppError(
+        409,
+        'Legacy un-sessioned invigilation assignment is disabled; use POST /api/academics/exams/invigilation/generate with an examSessionId',
+      ),
+    );
   }
 
   // ── OBE ────────────────────────────────────────────────────────────────

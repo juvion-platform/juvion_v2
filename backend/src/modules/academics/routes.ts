@@ -113,6 +113,13 @@ import {
   submitSessionCondonationSchema, reviewSessionCondonationSchema,
   examFeeScopeSchema, examFeeWaiverSchema,
   createTimetableDraftSchema, autoGenerateTimetableSchema, reviseTimetableSchema, cancelTimetableSchema,
+  allocateSessionCentresSchema, generateSeatingSchema, swapSeatsSchema,
+  generateInvigilationSchema, assignOrReplaceDutySchema, publishInvigilationSchema,
+  generateHallTicketsPhase3Schema, issueHallTicketsSchema, hallTicketReasonSchema,
+  saveAttendanceSchema, finalizeAttendanceSchema, correctAttendanceSchema,
+  reportIncidentSchema, reviewIncidentSchema,
+  issueBookletBundleSchema, recordBookletUsageSchema, reconcileBookletSchema,
+  createAccommodationSchema, decideAccommodationSchema,
 } from './exam-workflow-validation';
 
 const router = Router();
@@ -139,7 +146,47 @@ const staffOnly = (req: Request, res: Response, next: NextFunction) =>
   (req as AuthRequest).authScope?.selfOnly ? res.status(403).json({ error: 'Access denied' }) : next();
 
 const approveExam = authorize('academics', 'approve', { subDomain: 'exams' });
+const createExam = authorize('academics', 'create', { subDomain: 'exams' });
 const updateExam = authorize('academics', 'update', { subDomain: 'exams' });
+const updateExamAttendanceSubdomain = authorize('academics', 'update', { subDomain: 'attendance' });
+const examBranchConfidentialOnly = (req: Request, res: Response, next: NextFunction) => {
+  const r = req as AuthRequest;
+  const role = r.user?.role;
+  const pt = r.user?.personaType;
+  const allowed = ['super_admin', 'admin', 'principal', 'hod'].includes(role ?? '') || pt === 'ST-EXAM';
+  if (!allowed || r.authScope?.selfOnly) return res.status(403).json({ error: 'Access denied' });
+  return next();
+};
+const examBranchOrSelf = (req: Request, res: Response, next: NextFunction) => {
+  const r = req as AuthRequest;
+  if (r.authScope?.selfOnly) return next();
+  return examBranchConfidentialOnly(req, res, next);
+};
+const examBranchOrFaculty = (req: Request, res: Response, next: NextFunction) => {
+  const r = req as AuthRequest;
+  if (r.user?.role === 'faculty') return next();
+  return examBranchConfidentialOnly(req, res, next);
+};
+const authorizeHallTicketGenerate = tagRbac(
+  (req: Request, res: Response, next: NextFunction) =>
+    (req.body?.issueImmediately ? approveExam : createExam)(req as AuthRequest, res, next),
+  { module: 'academics', action: 'create', subDomain: 'exams', dynamic: true },
+);
+const authorizeExamAttendanceWrite = tagRbac(
+  async (req: Request, res: Response, next: NextFunction) => {
+    let passed = false;
+    const probeRes = { status: () => probeRes, json: () => probeRes } as unknown as Response;
+    await updateExam(req as AuthRequest, probeRes, (err?: unknown) => {
+      if (err) return next(err);
+      passed = true;
+      return next();
+    });
+    if (!passed && !res.headersSent) {
+      return updateExamAttendanceSubdomain(req as AuthRequest, res, next);
+    }
+  },
+  { module: 'academics', action: 'update', subDomain: 'exams', dynamic: true },
+);
 const authorizeRegistrationTransition = tagRbac(
   (req: Request, res: Response, next: NextFunction) =>
     (req.body?.action === 'approve' ? approveExam : updateExam)(req as AuthRequest, res, next),
@@ -452,21 +499,21 @@ router.post('/eligibility/bulk-check', authorize('academics', 'create', { subDom
 router.post('/exam-fees/generate', authorize('academics', 'create', { subDomain: 'exams' }), validate(generateExamFeeInvoiceSchema), ctrl.generateExamFeeInvoice);
 
 // Seating Plans
-router.get('/seating-plans', authorize('academics', 'read', { subDomain: 'exams' }), ctrl.listSeatingPlans);
-router.post('/seating-plans', authorize('academics', 'create', { subDomain: 'exams' }), validate(createSeatingPlanSchema_w02), ctrl.createSeatingPlan);
-router.put('/seating-plans/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateSeatingPlanSchema), ctrl.updateSeatingPlan);
-router.delete('/seating-plans/:id', authorize('academics', 'delete', { subDomain: 'exams' }), ctrl.deleteSeatingPlan);
+router.get('/seating-plans', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrSelf, ctrl.listSeatingPlans);
+router.post('/seating-plans', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(createSeatingPlanSchema_w02), ctrl.createSeatingPlan);
+router.put('/seating-plans/:id', authorize('academics', 'update', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(updateSeatingPlanSchema), ctrl.updateSeatingPlan);
+router.delete('/seating-plans/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examBranchConfidentialOnly, ctrl.deleteSeatingPlan);
 
 // Invigilation Rosters
-router.get('/invigilation-rosters', authorize('academics', 'read', { subDomain: 'exams' }), ctrl.listInvigilationRosters);
-router.post('/invigilation-rosters', authorize('academics', 'create', { subDomain: 'exams' }), validate(createInvigilationRosterSchema), ctrl.createInvigilationRoster);
-router.put('/invigilation-rosters/:id', authorize('academics', 'update', { subDomain: 'exams' }), validate(updateInvigilationRosterSchema), ctrl.updateInvigilationRoster);
-router.delete('/invigilation-rosters/:id', authorize('academics', 'delete', { subDomain: 'exams' }), ctrl.deleteInvigilationRoster);
+router.get('/invigilation-rosters', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, ctrl.listInvigilationRosters);
+router.post('/invigilation-rosters', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(createInvigilationRosterSchema), ctrl.createInvigilationRoster);
+router.put('/invigilation-rosters/:id', authorize('academics', 'update', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(updateInvigilationRosterSchema), ctrl.updateInvigilationRoster);
+router.delete('/invigilation-rosters/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examBranchConfidentialOnly, ctrl.deleteInvigilationRoster);
 
 // ═══ W02: Hall Tickets ══════════════════════════════════════
-router.post('/hall-tickets/generate', authorize('academics', 'create', { subDomain: 'exams' }), validate(generateHallTicketsSchema), ctrl.generateHallTickets);
-router.get('/hall-tickets', authorize('academics', 'read', { subDomain: 'exams' }), ctrl.listHallTickets);
-router.get('/hall-tickets/:id', authorize('academics', 'read', { subDomain: 'exams' }), ctrl.getHallTicket);
+router.post('/hall-tickets/generate', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(generateHallTicketsSchema), ctrl.generateHallTickets);
+router.get('/hall-tickets', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrSelf, ctrl.listHallTickets);
+router.get('/hall-tickets/:id', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrSelf, ctrl.getHallTicket);
 
 // ═══ W02: Bulk Mark Entry ═══════════════════════════════════
 router.post('/external-marks/bulk-enter', authorize('academics', 'create', { subDomain: 'evaluation' }), validate(bulkEnterExternalMarksSchema), ctrl.bulkEnterExternalMarks);
@@ -679,5 +726,55 @@ router.post('/exams/timetables/:id/revise', authorize('academics', 'update', { s
 router.post('/exams/timetables/:id/cancel', authorize('academics', 'update', { subDomain: 'exams' }), staffOnly, validate(cancelTimetableSchema), examWorkflow.cancelTimetableScheduleCtrl);
 router.get('/exams/timetables/export/pdf', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.exportSessionTimetablePdfCtrl);
 router.get('/exams/timetables/export/csv', authorize('academics', 'read', { subDomain: 'exams' }), examWorkflow.exportSessionTimetableCsvCtrl);
+
+// ─── Examination Branch Phase 3 (Centres, Seating, Invigilation, Hall Tickets, Ops) ─────
+// Session Centres & Master Room Allocations
+router.get('/exams/centres', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.listSessionCentresCtrl);
+router.post('/exams/centres/allocate', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(allocateSessionCentresSchema), examWorkflow.allocateSessionCentresCtrl);
+router.delete('/exams/centres/:id', authorize('academics', 'delete', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.releaseSessionCentreCtrl);
+
+// Seating Plans & Grid Allocation
+router.get('/exams/seating', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrSelf, examWorkflow.listSessionSeatingPlansCtrl);
+router.post('/exams/seating/generate', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(generateSeatingSchema), examWorkflow.generateSessionSeatingPlanCtrl);
+router.post('/exams/seating/swap', authorize('academics', 'update', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(swapSeatsSchema), examWorkflow.swapSeatingAssignmentsCtrl);
+router.post('/exams/seating/:id/finalize', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.finalizeSeatingPlanCtrl);
+router.get('/exams/seating/export/pdf', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.exportSeatingPlanPdfCtrl);
+router.get('/exams/seating/export/csv', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.exportSeatingPlanCsvCtrl);
+
+// Invigilation Roster & Narrow Scoped Faculty Duties Entry
+router.get('/exams/invigilation', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.listSessionInvigilationCtrl);
+router.post('/exams/invigilation/generate', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(generateInvigilationSchema), examWorkflow.generateSessionInvigilationCtrl);
+router.post('/exams/invigilation/assign', authorize('academics', 'update', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(assignOrReplaceDutySchema), examWorkflow.assignOrReplaceDutyCtrl);
+router.post('/exams/invigilation/:id/publish', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(publishInvigilationSchema), examWorkflow.publishInvigilationRosterCtrl);
+router.get('/exams/my-duties', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrFaculty, staffOnly, examWorkflow.listMyFacultyDutiesCtrl);
+
+// Hall Tickets (Draft -> Issue -> Revoke/Reissue -> Single/Bulk QR PDF)
+router.get('/exams/hall-tickets', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrSelf, examWorkflow.listSessionHallTicketsCtrl);
+router.get('/exams/hall-tickets/preview', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.previewHallTicketCandidatesCtrl);
+router.post('/exams/hall-tickets/generate', authorizeHallTicketGenerate, examBranchConfidentialOnly, validate(generateHallTicketsPhase3Schema), examWorkflow.generateSessionHallTicketsCtrl);
+router.post('/exams/hall-tickets/issue', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(issueHallTicketsSchema), examWorkflow.issueSessionHallTicketsCtrl);
+router.post('/exams/hall-tickets/:id/revoke', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(hallTicketReasonSchema), examWorkflow.revokeSessionHallTicketCtrl);
+router.post('/exams/hall-tickets/:id/reissue', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(hallTicketReasonSchema), examWorkflow.reissueSessionHallTicketCtrl);
+router.get('/exams/hall-tickets/export/pdf', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.exportBulkHallTicketsPdfCtrl);
+router.get('/exams/hall-tickets/:id/pdf', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrSelf, examWorkflow.exportHallTicketPdfCtrl);
+
+// Exam-Day Attendance, Confidential Incidents, Serial Booklets & Accommodations
+router.get('/exams/attendance/roster', authorize('academics', 'read', { subDomain: 'exams' }), examBranchOrFaculty, staffOnly, examWorkflow.getScheduleAttendanceRosterCtrl);
+router.post('/exams/attendance/save', authorizeExamAttendanceWrite, examBranchOrFaculty, staffOnly, validate(saveAttendanceSchema), examWorkflow.saveExamAttendanceDraftCtrl);
+router.post('/exams/attendance/finalize', authorizeExamAttendanceWrite, examBranchOrFaculty, staffOnly, validate(finalizeAttendanceSchema), examWorkflow.finalizeExamAttendanceCtrl);
+router.post('/exams/attendance/:scheduleId/correct', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(correctAttendanceSchema), examWorkflow.correctExamAttendanceCtrl);
+
+router.get('/exams/incidents', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.listExamIncidentsCtrl);
+router.post('/exams/incidents', authorizeExamAttendanceWrite, examBranchOrFaculty, staffOnly, validate(reportIncidentSchema), examWorkflow.reportExamIncidentCtrl);
+router.post('/exams/incidents/:id/review', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(reviewIncidentSchema), examWorkflow.reviewExamIncidentCtrl);
+
+router.get('/exams/booklets', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.listExamBookletsCtrl);
+router.post('/exams/booklets/issue', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(issueBookletBundleSchema), examWorkflow.issueBookletBundleCtrl);
+router.post('/exams/booklets/:id/usage', authorizeExamAttendanceWrite, examBranchOrFaculty, staffOnly, validate(recordBookletUsageSchema), examWorkflow.recordBookletUsageCtrl);
+router.post('/exams/booklets/:id/reconcile', authorize('academics', 'update', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(reconcileBookletSchema), examWorkflow.reconcileBookletBundleCtrl);
+
+router.get('/exams/accommodations', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.listExamAccommodationsCtrl);
+router.post('/exams/accommodations', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(createAccommodationSchema), examWorkflow.upsertExamAccommodationCtrl);
+router.post('/exams/accommodations/:id/decide', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(decideAccommodationSchema), examWorkflow.decideExamAccommodationCtrl);
 
 export default router;

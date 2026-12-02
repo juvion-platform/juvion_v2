@@ -50,6 +50,13 @@ import { CourseOffering } from '../models/academic-ops/CourseOffering';
 import { ExamRegistration } from '../models/academic-ops/ExamRegistration';
 import { ExamNotification } from '../models/academic-ops/ExamNotification';
 import { ExamSchedule } from '../models/academic-ops/ExamSchedule';
+import { ExamCentreAllocation } from '../models/academic-ops/ExamCentreAllocation';
+import { SeatingPlan } from '../models/academic-ops/SeatingPlan';
+import { InvigilationRoster } from '../models/academic-ops/InvigilationRoster';
+import { HallTicket } from '../models/academic-ops/HallTicket';
+import { ExamAttendance } from '../models/academic-ops/ExamAttendance';
+import { ExamBooklet } from '../models/academic-ops/ExamBooklet';
+import { ExamAccommodation } from '../models/academic-ops/ExamAccommodation';
 import { CondonationRequest } from '../models/academic-ops/CondonationRequest';
 import { AttendanceSummary } from '../models/academic-ops/AttendanceSummary';
 import { Invoice } from '../models/finance/Invoice';
@@ -66,6 +73,10 @@ import { verifySessionEligibility, submitSessionCondonation, reviewSessionCondon
 import { loadPinnedSessionPolicy } from '../modules/academics/exam-policy-pin';
 import { generateOrRecoverExamFeeInvoice, reconcileSessionPayments } from '../modules/academics/exam-fee-service';
 import { createTimetableDraft, publishTimetableSchedule } from '../modules/academics/exam-timetable-service';
+import { allocateSessionCentres, generateSessionSeatingPlan, finalizeSeatingPlan } from '../modules/academics/exam-seating-service';
+import { generateSessionInvigilation, publishInvigilationRoster } from '../modules/academics/exam-invigilation-service';
+import { generateSessionHallTickets, issueSessionHallTickets } from '../modules/academics/exam-hall-ticket-service';
+import { saveExamAttendanceDraft, issueBookletBundle, upsertExamAccommodation, decideExamAccommodation } from '../modules/academics/exam-operations-service';
 import { assertLocalUri } from './migrate-exam-sessions';
 
 export interface ExamSeedCounts {
@@ -85,6 +96,13 @@ export interface ExamSeedCounts {
   feeInvoices: number;
   payments: number;
   timetables: number;
+  centresAllocated: number;
+  seatingPlans: number;
+  invigilationRosters: number;
+  hallTickets: number;
+  attendanceSheets: number;
+  bookletBundles: number;
+  accommodations: number;
 }
 
 export interface ExamDemoSeedSummary {
@@ -134,6 +152,13 @@ export async function runExamDemoSeed(opts: {
     feeInvoices: 0,
     payments: 0,
     timetables: 0,
+    centresAllocated: 0,
+    seatingPlans: 0,
+    invigilationRosters: 0,
+    hallTickets: 0,
+    attendanceSheets: 0,
+    bookletBundles: 0,
+    accommodations: 0,
   };
   const skipped: ExamSeedCounts = { ...created };
 
@@ -1202,6 +1227,210 @@ export async function runExamDemoSeed(opts: {
       }
     } else {
       skipped.registrations += existingSuppCount;
+    }
+  }
+
+  // ── 10. Phase 3 Extension (Centres, Seating, Invigilation, Hall Tickets, Ops) ──
+  if (sessOpen && !dryRun) {
+    // 10a. Allocate active exam rooms to sessOpen
+    const existingAllocs = await ExamCentreAllocation.countDocuments({ collegeId, examSessionId: sessOpen._id, status: 'allocated' });
+    if (existingAllocs === 0 && allRooms.length > 0) {
+      const allocRes = await allocateSessionCentres(
+        collegeIdStr,
+        {
+          examSessionId: String(sessOpen._id),
+          allocations: allRooms.slice(0, 2).map((r) => ({ examRoomId: String(r._id) })),
+        },
+        actor,
+      ).catch(() => ({ allocatedCount: 0 }));
+      created.centresAllocated += allocRes.allocatedCount;
+    } else {
+      skipped.centresAllocated += existingAllocs;
+    }
+
+    // Ensure eligible fee-cleared registrations on sessOpen are approved so Phase 3 workflows have live candidates
+    const eligibleToApprove = await ExamRegistration.find({
+      collegeId,
+      examSessionId: sessOpen._id,
+      status: 'registered',
+      isEligible: true,
+    })
+      .limit(8)
+      .lean();
+    for (const r of eligibleToApprove) {
+      await ExamRegistration.updateOne({ _id: r._id, collegeId, status: 'registered' }, { $set: { status: 'approved' } });
+    }
+
+    const firstApprovedReg = await ExamRegistration.findOne({
+      collegeId,
+      examSessionId: sessOpen._id,
+      status: 'approved',
+      isEligible: true,
+    }).lean();
+
+    let firstScheduled = firstApprovedReg?.courseId
+      ? await ExamSchedule.findOne({
+          collegeId,
+          examSessionId: sessOpen._id,
+          courseId: firstApprovedReg.courseId,
+          status: 'scheduled',
+        }).lean()
+      : null;
+
+    if (!firstScheduled && firstApprovedReg?.courseId && allRooms.length > 0) {
+      const existingAny = await ExamSchedule.findOne({
+        collegeId,
+        examSessionId: sessOpen._id,
+        courseId: firstApprovedReg.courseId,
+        status: { $ne: 'cancelled' },
+      }).lean();
+      if (existingAny) {
+        if (existingAny.status === 'draft') {
+          firstScheduled = await publishTimetableSchedule(collegeIdStr, String(existingAny._id), actor) as any;
+        } else {
+          firstScheduled = existingAny;
+        }
+      } else {
+        const slotDate = new Date(new Date(sessOpen.examEndDate).getTime() - 2 * 86_400_000);
+        const draft = await createTimetableDraft(
+          collegeIdStr,
+          {
+            examSessionId: String(sessOpen._id),
+            semesterId: String(firstApprovedReg.semesterId),
+            courseId: String(firstApprovedReg.courseId),
+            date: slotDate.toISOString(),
+            startTime: '14:00',
+            endTime: '17:00',
+            roomId: String(allRooms[0]!._id),
+          },
+          actor,
+        );
+        firstScheduled = await publishTimetableSchedule(collegeIdStr, String(draft._id), actor) as any;
+        created.timetables += 1;
+      }
+    }
+    if (!firstScheduled) {
+      firstScheduled = await ExamSchedule.findOne({
+        collegeId,
+        examSessionId: sessOpen._id,
+        status: 'scheduled',
+      })
+        .sort({ date: 1 })
+        .lean();
+    }
+
+    if (firstScheduled) {
+      // 10b. Approved Accommodation for one eligible candidate
+      if (firstApprovedReg) {
+        const exAcc = await ExamAccommodation.findOne({
+          collegeId,
+          examSessionId: sessOpen._id,
+          studentId: firstApprovedReg.studentId,
+          arrangementType: 'extra_time_minutes',
+        }).lean();
+        if (exAcc) skipped.accommodations += 1;
+        else {
+          const acc = await upsertExamAccommodation(
+            collegeIdStr,
+            {
+              examSessionId: String(sessOpen._id),
+              studentId: String(firstApprovedReg.studentId),
+              arrangementType: 'extra_time_minutes',
+              extraMinutes: 30,
+              operationalInstructions: 'Front bench near invigilator desk + 30 min compensatory time',
+            },
+            actor,
+          );
+          await decideExamAccommodation(collegeIdStr, String(acc._id), { decision: 'approved', reason: 'Approved demo operational arrangement' }, actor);
+          created.accommodations += 1;
+        }
+      }
+
+      // 10c. Seating Plan
+      const exSeating = await SeatingPlan.countDocuments({ collegeId, examScheduleId: firstScheduled._id });
+      if (exSeating === 0) {
+        const sRes = await generateSessionSeatingPlan(
+          collegeIdStr,
+          { examSessionId: String(sessOpen._id), examScheduleId: String(firstScheduled._id), respectAccommodations: true },
+          actor,
+        ).catch(() => ({ plans: [] }));
+        for (const p of sRes.plans ?? []) {
+          if (p.status === 'draft' && (p.shortageCount ?? 0) === 0) {
+            await finalizeSeatingPlan(collegeIdStr, String(p._id), actor).catch(() => {});
+          }
+        }
+        created.seatingPlans += (sRes.plans ?? []).length;
+      } else {
+        skipped.seatingPlans += exSeating;
+      }
+
+      // 10d. Invigilation Roster
+      const exRoster = await InvigilationRoster.countDocuments({ collegeId, examScheduleId: firstScheduled._id });
+      if (exRoster === 0) {
+        const rDoc = await generateSessionInvigilation(
+          collegeIdStr,
+          { examSessionId: String(sessOpen._id), examScheduleId: String(firstScheduled._id), maxDutiesPerFaculty: 5 },
+          actor,
+        ).catch(() => null);
+        if (rDoc) {
+          await publishInvigilationRoster(collegeIdStr, String(rDoc._id), { notifyFaculty: false }, actor).catch(() => {});
+          created.invigilationRosters += 1;
+        }
+      } else {
+        skipped.invigilationRosters += exRoster;
+      }
+
+      // 10e. Hall Tickets (Draft -> Issue)
+      const exHT = await HallTicket.countDocuments({ collegeId, examSessionId: sessOpen._id });
+      if (exHT === 0) {
+        const htGen = await generateSessionHallTickets(
+          collegeIdStr,
+          { examSessionId: String(sessOpen._id), issueImmediately: false },
+          actor,
+        ).catch(() => ({ generatedCount: 0 }));
+        if (htGen.generatedCount > 0) {
+          await issueSessionHallTickets(collegeIdStr, { examSessionId: String(sessOpen._id) }, actor).catch(() => {});
+          created.hallTickets += htGen.generatedCount;
+        }
+      } else {
+        skipped.hallTickets += exHT;
+      }
+
+      // 10f. Answer Booklet Bundle
+      const exBk = await ExamBooklet.countDocuments({ collegeId, examSessionId: sessOpen._id, seriesPrefix: 'DEMO26' });
+      if (exBk === 0) {
+        const bkRes = await issueBookletBundle(
+          collegeIdStr,
+          {
+            examSessionId: String(sessOpen._id),
+            examScheduleId: String(firstScheduled._id),
+            roomName: firstScheduled.venue || 'Main Exam Hall',
+            seriesPrefix: 'DEMO26',
+            serialStart: 1001,
+            serialEnd: 1040,
+          },
+          actor,
+        ).catch(() => null);
+        if (bkRes) created.bookletBundles += 1;
+      } else {
+        skipped.bookletBundles += exBk;
+      }
+
+      // 10g. Exam Attendance Draft (keep open on active demo session so UI can edit/finalize)
+      const exAtt = await ExamAttendance.countDocuments({ collegeId, examScheduleId: firstScheduled._id });
+      if (exAtt === 0 && firstApprovedReg) {
+        await saveExamAttendanceDraft(
+          collegeIdStr,
+          {
+            examScheduleId: String(firstScheduled._id),
+            entries: [{ studentId: String(firstApprovedReg.studentId), status: 'present' }],
+          },
+          actor,
+        ).catch(() => {});
+        created.attendanceSheets += 1;
+      } else {
+        skipped.attendanceSheets += exAtt;
+      }
     }
   }
 

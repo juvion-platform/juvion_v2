@@ -21,6 +21,8 @@ import { Backlog } from '../../models/academic-ops/Backlog';
 import { RevaluationRequest } from '../../models/academic-ops/RevaluationRequest';
 import { CondonationRequest } from '../../models/academic-ops/CondonationRequest';
 import { ExamNotification } from '../../models/academic-ops/ExamNotification';
+import { ExamAttendance } from '../../models/academic-ops/ExamAttendance';
+import { ExamBooklet } from '../../models/academic-ops/ExamBooklet';
 import { Invoice } from '../../models/finance/Invoice';
 import { AcademicYear } from '../../models/academic-structure/AcademicYear';
 import { Semester } from '../../models/academic-structure/Semester';
@@ -436,6 +438,28 @@ export async function transitionExamSession(
       throw new AppError(
         409,
         'Cannot reopen session to draft after registrations, schedules, invoices, or notifications exist',
+      );
+    }
+  }
+
+  if (targetStatus === 'completed') {
+    const [activeScheds, finalizedAtts, unreconciledBooklets] = await Promise.all([
+      ExamSchedule.find({
+        collegeId,
+        examSessionId: id,
+        status: { $in: ['approved', 'scheduled', 'conducted'] },
+      })
+        .select('_id')
+        .lean(),
+      ExamAttendance.find({ collegeId, examSessionId: id, finalized: true }).select('examScheduleId').lean(),
+      ExamBooklet.countDocuments({ collegeId, examSessionId: id, reconciled: false }),
+    ]);
+    const finalizedSet = new Set(finalizedAtts.map((a) => String(a.examScheduleId)));
+    const pendingAttCount = activeScheds.filter((s) => !finalizedSet.has(String(s._id))).length;
+    if (pendingAttCount > 0 || unreconciledBooklets > 0) {
+      throw new AppError(
+        409,
+        `Cannot complete examination session: ${pendingAttCount} exam schedule(s) lack finalized attendance and ${unreconciledBooklets} booklet bundle(s) remain unreconciled`,
       );
     }
   }

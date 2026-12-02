@@ -23,6 +23,7 @@ import SemesterResultsPage from './academics/SemesterResultsPage';
 import LessonPlansPage from './academics/LessonPlansPage';
 import CourseFeedbackPage from './academics/CourseFeedbackPage';
 import PromotionPage from './academics/PromotionPage';
+import FacultyExamDutiesPage from './academics/FacultyExamDutiesPage';
 
 const STRUCTURE_CARDS = [
   { to: 'regulations', icon: BookOpen, label: 'Regulations', desc: 'Academic rule sets (R20, R23)', iconBg: 'bg-violet-50 text-violet-600', border: 'border-violet-200 hover:border-violet-400', statKey: 'regulations' },
@@ -141,6 +142,7 @@ function AcademicsHome() {
           { to: 'internal-assessments', icon: FileText, label: 'Assessments', desc: 'Internal marks & quizzes', iconBg: 'bg-fuchsia-50 text-fuchsia-600', border: 'border-fuchsia-200 hover:border-fuchsia-400' },
           { to: 'exam-schedules', icon: FileCheck, label: 'Exam Schedules', desc: 'Exam date & venue', iconBg: 'bg-red-50 text-red-600', border: 'border-red-200 hover:border-red-400' },
           { to: 'exam-registrations', icon: UserCheck, label: 'Exam Registrations', desc: 'Student exam sign-ups', iconBg: 'bg-orange-50 text-orange-600', border: 'border-orange-200 hover:border-orange-400' },
+          { to: 'exam-duties', icon: ClipboardCheck, label: 'My Exam Duties', desc: 'Assigned invigilation & attendance', iconBg: 'bg-indigo-50 text-indigo-600', border: 'border-indigo-200 hover:border-indigo-400' },
         ].map(card => {
           const Icon = card.icon;
           return (
@@ -220,6 +222,7 @@ export default function Academics() {
         <Route path="promotion" element={<PromotionPage />} />
         <Route path="lesson-plans" element={<LessonPlansPage />} />
         <Route path="course-feedback" element={<CourseFeedbackPage />} />
+        <Route path="exam-duties" element={<FacultyExamDutiesPage />} />
         <Route path="exam-config" element={<Navigate to="/exams/configuration" replace />} />
         <Route path="exam-config/:entity" element={<LegacyExamConfigRedirect />} />
       </Routes>

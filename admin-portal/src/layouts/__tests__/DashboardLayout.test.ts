@@ -85,18 +85,26 @@ describe('DashboardLayout navigation visibility', () => {
       expect(visible.some((i) => i.label === 'Examination Branch')).toBe(expected);
     });
 
-    it('exposes Phase 1 and Phase 2 active children under Examination Branch', () => {
+    it('exposes Phase 1, Phase 2 and grouped Phase 3 children under Examination Branch', () => {
       const examNav = NAV_ITEMS.find((i) => i.label === 'Examination Branch');
       expect(examNav?.to).toBe('/exams');
       expect(examNav?.children).toEqual([
         { to: '/exams/overview', label: 'Overview' },
+        { label: 'Planning', section: true },
         { to: '/exams/sessions', label: 'Examination Sessions' },
         { to: '/exams/policies', label: 'Examination Policies' },
         { to: '/exams/notifications', label: 'Notifications' },
+        { to: '/exams/timetable', label: 'Timetables' },
+        { label: 'Candidates & Fees', section: true },
         { to: '/exams/registrations', label: 'Registrations' },
         { to: '/exams/eligibility', label: 'Eligibility & Condonation' },
         { to: '/exams/fees', label: 'Exam Fees' },
-        { to: '/exams/timetable', label: 'Timetables' },
+        { to: '/exams/hall-tickets', label: 'Hall Tickets' },
+        { label: 'Operations', section: true },
+        { to: '/exams/seating', label: 'Centres & Seating' },
+        { to: '/exams/invigilation', label: 'Invigilation' },
+        { to: '/exams/operations', label: 'Exam-Day Operations' },
+        { label: 'Setup', section: true },
         { to: '/exams/configuration', label: 'Configuration' },
       ]);
     });

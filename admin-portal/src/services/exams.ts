@@ -60,6 +60,14 @@ export interface ExamDashboardResponse {
     examFeeTotalBilled?: number;
     examFeeTotalCollected?: number;
     examFeeTotalOutstanding?: number;
+    allocatedRoomsCount?: number;
+    publishedSeatingCount?: number;
+    publishedRostersCount?: number;
+    finalizedAttendanceCount?: number;
+    openIncidentsCount?: number;
+    reconciledBookletsCount?: number;
+    unreconciledBookletsCount?: number;
+    approvedAccommodationsCount?: number;
   };
   sessionsOverview: Array<{
     _id: string;
@@ -361,3 +369,161 @@ export const downloadTimetableExport = async (examSessionId: string, format: 'pd
   });
   return res.data as Blob;
 };
+
+// ─── Phase 3: Centres, Seating, Invigilation, Hall Tickets, Operations ───
+
+export const listSessionCentres = (examSessionId: string) =>
+  api.get('/academics/exams/centres', { params: { examSessionId } }).then((r) => r.data);
+
+export const allocateSessionCentres = (data: {
+  examSessionId: string;
+  centreTemplateId?: string;
+  allocations?: Array<{ examRoomId: string; allocatedCapacity?: number; invigilatorsRequired?: number; accessible?: boolean; accessibilityNotes?: string }>;
+}) => api.post('/academics/exams/centres/allocate', data).then((r) => r.data);
+
+export const releaseSessionCentre = (allocationId: string) =>
+  api.delete(`/academics/exams/centres/${allocationId}`).then((r) => r.data);
+
+export const listSessionSeatingPlans = (params: { examSessionId?: string; examScheduleId?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/seating', { params: cleaned }).then((r) => r.data);
+};
+
+export const generateSessionSeatingPlan = (data: {
+  examSessionId: string;
+  examScheduleId: string;
+  roomIds?: string[];
+  respectAccommodations?: boolean;
+}) => api.post('/academics/exams/seating/generate', data).then((r) => r.data);
+
+export const swapSeatingAssignments = (data: {
+  fromPlanId: string;
+  fromSeatNumber: string;
+  toPlanId: string;
+  toSeatNumber: string;
+  reason: string;
+}) => api.post('/academics/exams/seating/swap', data).then((r) => r.data);
+
+export const finalizeSeatingPlan = (id: string) =>
+  api.post(`/academics/exams/seating/${id}/finalize`).then((r) => r.data);
+
+export const downloadSeatingExport = async (examScheduleId: string, format: 'pdf' | 'csv') => {
+  const res = await api.get(`/academics/exams/seating/export/${format}`, {
+    params: { examScheduleId },
+    responseType: 'blob',
+  });
+  return res.data as Blob;
+};
+
+export const listSessionInvigilation = (params: { examSessionId?: string; examScheduleId?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/invigilation', { params: cleaned }).then((r) => r.data);
+};
+
+export const generateSessionInvigilation = (data: {
+  examSessionId: string;
+  examScheduleId: string;
+  maxDutiesPerFaculty?: number;
+}) => api.post('/academics/exams/invigilation/generate', data).then((r) => r.data);
+
+export const assignOrReplaceDuty = (data: {
+  examScheduleId: string;
+  roomName: string;
+  oldFacultyId?: string;
+  newFacultyId: string;
+  role?: 'chief' | 'assistant' | 'flying_squad';
+  reason: string;
+}) => api.post('/academics/exams/invigilation/assign', data).then((r) => r.data);
+
+export const publishInvigilationRoster = (id: string, data: { notifyFaculty?: boolean; reason?: string } = {}) =>
+  api.post(`/academics/exams/invigilation/${id}/publish`, data).then((r) => r.data);
+
+export const listMyFacultyDuties = () =>
+  api.get('/academics/exams/my-duties').then((r) => r.data);
+
+export const listSessionHallTickets = (params: { examSessionId?: string; status?: string; page?: number; limit?: number } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/hall-tickets', { params: cleaned }).then((r) => r.data);
+};
+
+export const previewHallTicketCandidates = (examSessionId: string) =>
+  api.get('/academics/exams/hall-tickets/preview', { params: { examSessionId } }).then((r) => r.data);
+
+export const generateSessionHallTickets = (data: { examSessionId: string; studentIds?: string[]; issueImmediately?: boolean }) =>
+  api.post('/academics/exams/hall-tickets/generate', data).then((r) => r.data);
+
+export const issueSessionHallTickets = (data: { examSessionId: string; ticketIds?: string[] }) =>
+  api.post('/academics/exams/hall-tickets/issue', data).then((r) => r.data);
+
+export const revokeSessionHallTicket = (id: string, reason: string) =>
+  api.post(`/academics/exams/hall-tickets/${id}/revoke`, { reason }).then((r) => r.data);
+
+export const reissueSessionHallTicket = (id: string, reason: string) =>
+  api.post(`/academics/exams/hall-tickets/${id}/reissue`, { reason }).then((r) => r.data);
+
+export const downloadHallTicketPdf = async (id: string) => {
+  const res = await api.get(`/academics/exams/hall-tickets/${id}/pdf`, { responseType: 'blob' });
+  return res.data as Blob;
+};
+
+export const downloadBulkHallTicketsPdf = async (examSessionId: string) => {
+  const res = await api.get('/academics/exams/hall-tickets/export/pdf', {
+    params: { examSessionId },
+    responseType: 'blob',
+  });
+  return res.data as Blob;
+};
+
+export const verifyPublicHallTicket = (token: string) =>
+  api.get(`/public/hall-tickets/verify/${encodeURIComponent(token)}`).then((r) => r.data);
+
+export const getScheduleAttendanceRoster = (examScheduleId: string) =>
+  api.get('/academics/exams/attendance/roster', { params: { examScheduleId } }).then((r) => r.data);
+
+export const saveExamAttendanceDraft = (data: {
+  examScheduleId: string;
+  entries: Array<{ studentId: string; status: 'present' | 'absent' | 'malpractice' | 'withheld' | 'excused'; remarks?: string }>;
+}) => api.post('/academics/exams/attendance/save', data).then((r) => r.data);
+
+export const finalizeExamAttendance = (data: { examScheduleId: string; reason?: string }) =>
+  api.post('/academics/exams/attendance/finalize', data).then((r) => r.data);
+
+export const correctExamAttendance = (scheduleId: string, data: { studentId: string; toStatus: string; reason: string }) =>
+  api.post(`/academics/exams/attendance/${scheduleId}/correct`, data).then((r) => r.data);
+
+export const listExamIncidents = (params: { examSessionId?: string; status?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/incidents', { params: cleaned }).then((r) => r.data);
+};
+
+export const reportExamIncident = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/incidents', data).then((r) => r.data);
+
+export const reviewExamIncident = (id: string, data: Record<string, unknown>) =>
+  api.post(`/academics/exams/incidents/${id}/review`, data).then((r) => r.data);
+
+export const listExamBooklets = (params: { examSessionId?: string; examScheduleId?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/booklets', { params: cleaned }).then((r) => r.data);
+};
+
+export const issueBookletBundle = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/booklets/issue', data).then((r) => r.data);
+
+export const recordBookletUsage = (id: string, data: Record<string, unknown>) =>
+  api.post(`/academics/exams/booklets/${id}/usage`, data).then((r) => r.data);
+
+export const reconcileBookletBundle = (id: string, reconciliationNotes?: string) =>
+  api.post(`/academics/exams/booklets/${id}/reconcile`, { reconciliationNotes }).then((r) => r.data);
+
+export const listExamAccommodations = (params: { examSessionId?: string; status?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/accommodations', { params: cleaned }).then((r) => r.data);
+};
+
+export const upsertExamAccommodation = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/accommodations', data).then((r) => r.data);
+
+export const decideExamAccommodation = (id: string, data: Record<string, unknown>) =>
+  api.post(`/academics/exams/accommodations/${id}/decide`, data).then((r) => r.data);
+

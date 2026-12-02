@@ -53,12 +53,12 @@ Phase 2 must pass its checkpoint and be committed locally before Phase 3 starts.
 - [x] Phase 2 safe migrations and isolated rehearsals, narrow RBAC migration.
 - [x] Phase 2 compatible demo extension, twice-run idempotency and browser evidence.
 - [x] Phase 2 full required checks, gate closure, report and local commits.
-- [ ] Phase 3 room/centre allocations, seating and invigilation workflows.
-- [ ] Phase 3 hall-ticket identity migration, issue/revoke/reissue, PDF and QR.
-- [ ] Phase 3 attendance, confidential incidents, booklets and accommodations.
-- [ ] Phase 3 scoped faculty portal, operations UI, readiness and lifecycle gates.
-- [ ] Phase 3 demo, migrations, security reviews, all tests/builds/browser workflow.
-- [ ] Phase 3 report/local commits, screenshots, verify local app left running.
+- [x] Phase 3 room/centre allocations, seating and invigilation workflows.
+- [x] Phase 3 hall-ticket identity migration, issue/revoke/reissue, PDF and QR.
+- [x] Phase 3 attendance, confidential incidents, booklets and accommodations.
+- [x] Phase 3 scoped faculty portal, operations UI, readiness and lifecycle gates.
+- [x] Phase 3 demo, migrations, security reviews, all tests/builds/browser workflow.
+- [x] Phase 3 report/local commits, screenshots, verify local app left running.
 
 No Phase 2 or Phase 3 feature is yet claimed complete. No production data touched.
 

@@ -703,7 +703,8 @@ describe('012 Phase 1 — Examination Branch APIs, Dashboard, Sessions, Policies
     expect(adminDash.body.summary.eligibleStudents).toBe(1);
     expect(adminDash.body.summary.ineligibleStudents).toBe(1);
     expect(adminDash.body.summary.upcomingExams).toBe(1);
-    expect(adminDash.body.readiness.find((r: any) => r.key === 'seating_question_papers')?.available).toBe(false);
+    expect(adminDash.body.readiness.find((r: any) => r.key === 'seating_invigilation')?.available).toBe(true);
+    expect(adminDash.body.readiness.find((r: any) => r.key === 'question_papers')?.available).toBe(false);
 
     // CSE HOD dashboard is narrowed to CSE student only (1 total, 1 eligible, 0 ineligible)
     const cseDash = await api.as(t.hodCse!).get('/api/academics/exams/dashboard');

@@ -10,6 +10,10 @@ import ExamRegistrationsPage from './exams/ExamRegistrationsPage';
 import ExamEligibilityPage from './exams/ExamEligibilityPage';
 import ExamFeesPage from './exams/ExamFeesPage';
 import ExamTimetablePage from './exams/ExamTimetablePage';
+import ExamCentresSeatingPage from './exams/ExamCentresSeatingPage';
+import ExamInvigilationPage from './exams/ExamInvigilationPage';
+import ExamHallTicketsPage from './exams/ExamHallTicketsPage';
+import ExamDayOpsPage from './exams/ExamDayOpsPage';
 
 function ExamsShell({ children }: { children: React.ReactNode }) {
   return (
@@ -86,6 +90,38 @@ export default function Exams() {
           element={
             <RequireExamBranchAccess subDomain="exams">
               <ExamTimetablePage />
+            </RequireExamBranchAccess>
+          }
+        />
+        <Route
+          path="seating"
+          element={
+            <RequireExamBranchAccess subDomain="exams">
+              <ExamCentresSeatingPage />
+            </RequireExamBranchAccess>
+          }
+        />
+        <Route
+          path="invigilation"
+          element={
+            <RequireExamBranchAccess subDomain="exams">
+              <ExamInvigilationPage />
+            </RequireExamBranchAccess>
+          }
+        />
+        <Route
+          path="hall-tickets"
+          element={
+            <RequireExamBranchAccess subDomain="exams">
+              <ExamHallTicketsPage />
+            </RequireExamBranchAccess>
+          }
+        />
+        <Route
+          path="operations"
+          element={
+            <RequireExamBranchAccess subDomain="exams">
+              <ExamDayOpsPage />
             </RequireExamBranchAccess>
           }
         />

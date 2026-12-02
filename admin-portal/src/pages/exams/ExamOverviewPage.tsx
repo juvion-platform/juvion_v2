@@ -206,6 +206,25 @@ export default function ExamOverviewPage() {
             color="bg-teal-50 text-teal-600"
             trend={`${s?.hallTicketsGenerated ?? 0} generated · Issued/Eligible`}
             loading={isLoading}
+            to="/exams/hall-tickets"
+          />
+          <StatCard
+            label="Seating & Invigilation"
+            value={`${s?.publishedSeatingCount ?? 0} / ${s?.publishedRostersCount ?? 0}`}
+            icon={ShieldCheck}
+            color="bg-violet-50 text-violet-600"
+            trend={`${s?.allocatedRoomsCount ?? 0} allocated room(s) · Plans/Rosters`}
+            loading={isLoading}
+            to="/exams/seating"
+          />
+          <StatCard
+            label="Exam-Day Ops"
+            value={`${s?.finalizedAttendanceCount ?? 0} · ${s?.reconciledBookletsCount ?? 0}`}
+            icon={ClipboardCheck}
+            color="bg-amber-50 text-amber-700"
+            trend={`${s?.openIncidentsCount ?? 0} open incident(s) · ${s?.approvedAccommodationsCount ?? 0} accommodations`}
+            loading={isLoading}
+            to="/exams/operations"
           />
           <StatCard
             label="Upcoming Exams"

@@ -180,24 +180,33 @@ export class PdfRenderer {
         doc.moveDown(0.3);
       }
 
-      // Header row.
-      let y = doc.y;
-      doc
-        .rect(left, y - 2, usableWidth, rowHeight)
-        .fillColor('#EEEEEE')
-        .fill()
-        .fillColor('black');
-      doc.font('Helvetica-Bold').fontSize(10);
-      headers.forEach((h, i) => {
-        doc.text(h, left + i * colWidth + 4, y + 4, {
-          width: colWidth - 8,
+      const renderHeader = (startY: number) => {
+        doc
+          .rect(left, startY - 2, usableWidth, rowHeight)
+          .fillColor('#EEEEEE')
+          .fill()
+          .fillColor('black');
+        doc.font('Helvetica-Bold').fontSize(10);
+        headers.forEach((h, i) => {
+          doc.text(h, left + i * colWidth + 4, startY + 4, {
+            width: colWidth - 8,
+          });
         });
-      });
-      y += rowHeight;
+        return startY + rowHeight;
+      };
 
-      // Body rows.
+      const maxY = doc.page.height - doc.page.margins.bottom - rowHeight;
+      if (doc.y > maxY - rowHeight) doc.addPage();
+      let y = renderHeader(doc.y);
+
+      // Body rows with automatic page-break pagination.
       doc.font('Helvetica').fontSize(10);
       for (const row of rows) {
+        if (y > maxY) {
+          doc.addPage();
+          y = renderHeader(doc.page.margins.top);
+          doc.font('Helvetica').fontSize(10);
+        }
         row.forEach((cell, i) => {
           doc.text(String(cell), left + i * colWidth + 4, y + 4, {
             width: colWidth - 8,
@@ -280,6 +289,11 @@ export class PdfRenderer {
       }
       doc.fillColor('black');
     });
+    return this;
+  }
+
+  custom(op: DrawOp): this {
+    this.ops.push(op);
     return this;
   }
 

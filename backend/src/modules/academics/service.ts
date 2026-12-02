@@ -2985,54 +2985,84 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
   // ═══ W02: Seating Plan CRUD ═════════════════════════════════
 
   export async function listSeatingPlans(collegeId: string, page: number, limit: number, examScheduleId?: string, authScope?: AuthScope) {
+    if (isSelfScoped(authScope)) return { items: [], total: 0, page, limit, totalPages: 1 };
     const filter: any = { collegeId };
     if (examScheduleId) filter.examScheduleId = examScheduleId;
     if (authScope) applyAuthScope(filter, authScope);
     return paginate(SeatingPlan, filter, page, limit, { createdAt: -1 }, ['examScheduleId']);
   }
 
-  export async function createSeatingPlan(collegeId: string, data: any, performedBy: string) {
-    const doc = await SeatingPlan.create({ ...data, collegeId });
-    await createAuditLog({ collegeId, entityType: 'SeatingPlan', entityId: String(doc._id), entityName: doc.roomName, action: 'create', changes: [], performedBy });
-    return doc;
+  export async function createSeatingPlan(_collegeId: string, _data: any, _performedBy: string) {
+    throw new AppError(409, 'Generic seating plan creation is disabled; use POST /api/academics/exams/seating/generate');
   }
 
-  export async function updateSeatingPlan(collegeId: string, id: string, data: any, _performedBy: string) {
-    const doc = await SeatingPlan.findOneAndUpdate({ _id: id, collegeId }, { $set: data }, { new: true });
+  export async function updateSeatingPlan(collegeId: string, id: string, data: any, _performedBy: string, authScope?: AuthScope) {
+    if (isSelfScoped(authScope)) throw new AppError(403, 'Access denied');
+    const existing = await SeatingPlan.findOne({ _id: id, collegeId }).lean();
+    if (!existing) throw new AppError(404, 'Seating plan not found');
+    if (existing.examSessionId || existing.status === 'published') {
+      throw new AppError(409, 'Session-linked or published seating plans cannot be modified directly; use /api/academics/exams/seating/*');
+    }
+    const filter: Record<string, unknown> = { _id: id, collegeId };
+    if (authScope) applyAuthScope(filter, authScope);
+    const doc = await SeatingPlan.findOneAndUpdate(filter, { $set: data }, { new: true });
     if (!doc) throw new AppError(404, 'Seating plan not found');
     return doc;
   }
 
-  export async function deleteSeatingPlan(collegeId: string, id: string, _performedBy: string) {
-    const doc = await SeatingPlan.findOneAndDelete({ _id: id, collegeId });
-    if (!doc) throw new AppError(404, 'Seating plan not found');
+  export async function deleteSeatingPlan(collegeId: string, id: string, _performedBy: string, authScope?: AuthScope) {
+    if (isSelfScoped(authScope)) throw new AppError(403, 'Access denied');
+    const existing = await SeatingPlan.findOne({ _id: id, collegeId }).lean();
+    if (!existing) throw new AppError(404, 'Seating plan not found');
+    if (existing.examSessionId || existing.status === 'published') {
+      throw new AppError(409, 'Session-linked or published seating plans cannot be deleted directly');
+    }
+    const filter: Record<string, unknown> = { _id: id, collegeId };
+    if (authScope) applyAuthScope(filter, authScope);
+    const del = await SeatingPlan.deleteOne(filter);
+    if (!del.deletedCount) throw new AppError(404, 'Seating plan not found');
     return { deleted: true };
   }
 
   // ═══ W02: Invigilation Roster CRUD ══════════════════════════
 
   export async function listInvigilationRosters(collegeId: string, page: number, limit: number, examScheduleId?: string, authScope?: AuthScope) {
+    if (isSelfScoped(authScope)) return { items: [], total: 0, page, limit, totalPages: 1 };
     const filter: any = { collegeId };
     if (examScheduleId) filter.examScheduleId = examScheduleId;
     if (authScope) applyAuthScope(filter, authScope);
     return paginate(InvigilationRoster, filter, page, limit, { createdAt: -1 }, ['examScheduleId']);
   }
 
-  export async function createInvigilationRoster(collegeId: string, data: any, performedBy: string) {
-    const doc = await InvigilationRoster.create({ ...data, collegeId });
-    await createAuditLog({ collegeId, entityType: 'InvigilationRoster', entityId: String(doc._id), entityName: `Roster for ${String(doc.examScheduleId)}`, action: 'create', changes: [], performedBy });
-    return doc;
+  export async function createInvigilationRoster(_collegeId: string, _data: any, _performedBy: string) {
+    throw new AppError(409, 'Generic invigilation roster creation is disabled; use POST /api/academics/exams/invigilation/generate');
   }
 
-  export async function updateInvigilationRoster(collegeId: string, id: string, data: any, _performedBy: string) {
-    const doc = await InvigilationRoster.findOneAndUpdate({ _id: id, collegeId }, { $set: data }, { new: true });
+  export async function updateInvigilationRoster(collegeId: string, id: string, data: any, _performedBy: string, authScope?: AuthScope) {
+    if (isSelfScoped(authScope)) throw new AppError(403, 'Access denied');
+    const existing = await InvigilationRoster.findOne({ _id: id, collegeId }).lean();
+    if (!existing) throw new AppError(404, 'Invigilation roster not found');
+    if (existing.examSessionId || existing.status === 'published') {
+      throw new AppError(409, 'Session-linked or published invigilation rosters cannot be modified directly; use /api/academics/exams/invigilation/*');
+    }
+    const filter: Record<string, unknown> = { _id: id, collegeId };
+    if (authScope) applyAuthScope(filter, authScope);
+    const doc = await InvigilationRoster.findOneAndUpdate(filter, { $set: data }, { new: true });
     if (!doc) throw new AppError(404, 'Invigilation roster not found');
     return doc;
   }
 
-  export async function deleteInvigilationRoster(collegeId: string, id: string, _performedBy: string) {
-    const doc = await InvigilationRoster.findOneAndDelete({ _id: id, collegeId });
-    if (!doc) throw new AppError(404, 'Invigilation roster not found');
+  export async function deleteInvigilationRoster(collegeId: string, id: string, _performedBy: string, authScope?: AuthScope) {
+    if (isSelfScoped(authScope)) throw new AppError(403, 'Access denied');
+    const existing = await InvigilationRoster.findOne({ _id: id, collegeId }).lean();
+    if (!existing) throw new AppError(404, 'Invigilation roster not found');
+    if (existing.examSessionId || existing.status === 'published') {
+      throw new AppError(409, 'Session-linked or published invigilation rosters cannot be deleted directly');
+    }
+    const filter: Record<string, unknown> = { _id: id, collegeId };
+    if (authScope) applyAuthScope(filter, authScope);
+    const del = await InvigilationRoster.deleteOne(filter);
+    if (!del.deletedCount) throw new AppError(404, 'Invigilation roster not found');
     return { deleted: true };
   }
 
