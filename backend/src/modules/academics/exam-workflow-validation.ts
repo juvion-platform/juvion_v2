@@ -637,4 +637,88 @@ export const listSessionMarksQuerySchema = z
   })
   .strict();
 
+// ═══ Phase 5: Results Management, Approval Hierarchy & ResultVersion ═══
+
+export const previewSessionResultsSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    semesterId: optionalObjectId,
+    courseId: optionalObjectId,
+    studentIds: z.array(objectIdSchema).max(1000).optional(),
+    allowSubmittedMarks: z.boolean().optional(),
+  })
+  .strict();
+
+export const computeSessionResultsSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    semesterId: optionalObjectId,
+    studentIds: z.array(objectIdSchema).max(1000).optional(),
+  })
+  .strict();
+
+export const deptVerifyResultsSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    semesterId: optionalObjectId,
+    studentIds: z.array(objectIdSchema).max(1000).optional(),
+    remarks: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const boardReviewResultsSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    semesterId: optionalObjectId,
+    studentIds: z.array(objectIdSchema).max(1000).optional(),
+    boardDecision: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const approveOrPublishResultsSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    semesterId: optionalObjectId,
+    studentIds: z.array(objectIdSchema).max(1000).optional(),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const correctPublishedResultSchema = z
+  .object({
+    reason: z.string().trim().min(10, 'Correction reason must be at least 10 characters').max(500),
+    markAdjustments: z
+      .array(
+        z
+          .object({
+            courseId: objectIdSchema,
+            externalMarks: z.number().finite().min(0).max(2000).optional(),
+            markStatus: z.enum(['present', 'absent', 'withheld', 'malpractice']).optional(),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+  })
+  .strict();
+
+export const listSessionResultsQuerySchema = z
+  .object({
+    examSessionId: optionalObjectId,
+    semesterId: optionalObjectId,
+    status: z.enum(['draft', 'computed', 'dept_verified', 'board_review', 'approved', 'published']).optional(),
+    studentId: optionalObjectId,
+    page: z.coerce.number().int().min(1).max(500).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+  })
+  .strict();
+
+export const resultAnalyticsQuerySchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    semesterId: optionalObjectId,
+  })
+  .strict();
+
+
 

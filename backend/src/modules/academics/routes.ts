@@ -127,6 +127,9 @@ import {
   lockCourseMarksSchema, unlockOrCorrectMarkSchema,
   listQuestionPapersQuerySchema, listScriptsQuerySchema, listAllocationsQuerySchema,
   listMyScriptsQuerySchema, listSessionMarksQuerySchema,
+  previewSessionResultsSchema, computeSessionResultsSchema, deptVerifyResultsSchema, boardReviewResultsSchema,
+  approveOrPublishResultsSchema, correctPublishedResultSchema,
+  listSessionResultsQuerySchema, resultAnalyticsQuerySchema,
 } from './exam-workflow-validation';
 
 const router = Router();
@@ -844,5 +847,17 @@ router.post('/exams/evaluation/marks/verify', authorize('academics', 'update', {
 router.post('/exams/evaluation/marks/moderate', authorize('academics', 'update', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(moderateMarksBatchSchema), examWorkflow.moderateMarksBatchCtrl);
 router.post('/exams/evaluation/marks/lock', authorize('academics', 'update', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(lockCourseMarksSchema), examWorkflow.lockCourseSessionMarksCtrl);
 router.post('/exams/evaluation/marks/:id/unlock-or-correct', authorize('academics', 'approve', { subDomain: 'exams' }), strictExamBranchOnly, validate(unlockOrCorrectMarkSchema), examWorkflow.unlockOrCorrectLockedMarkCtrl);
+
+// ─── Examination Branch Phase 5 (Authoritative Policy-Driven Results, Versioning & Publication) ─────
+router.get('/exams/results/analytics', authorize('academics', 'read', { subDomain: 'results' }), examBranchConfidentialOnly, validate(resultAnalyticsQuerySchema, 'query'), examWorkflow.getSessionResultAnalyticsCtrl);
+router.get('/exams/results', authorize('academics', 'read', { subDomain: 'results' }), examBranchOrSelf, validate(listSessionResultsQuerySchema, 'query'), examWorkflow.listSessionResultsCtrl);
+router.get('/exams/results/:id/versions', authorize('academics', 'read', { subDomain: 'results' }), examBranchOrSelf, examWorkflow.listResultVersionsCtrl);
+router.post('/exams/results/preview', authorize('academics', 'read', { subDomain: 'results' }), examBranchConfidentialOnly, validate(previewSessionResultsSchema), examWorkflow.previewSessionResultsCtrl);
+router.post('/exams/results/compute', authorize('academics', 'create', { subDomain: 'results' }), strictExamBranchOnly, validate(computeSessionResultsSchema), examWorkflow.computeSessionResultsCtrl);
+router.post('/exams/results/dept-verify', authorize('academics', 'update', { subDomain: 'results' }), examBranchConfidentialOnly, validate(deptVerifyResultsSchema), examWorkflow.deptVerifyResultsCtrl);
+router.post('/exams/results/board-review', authorize('academics', 'update', { subDomain: 'results' }), strictExamBranchOnly, validate(boardReviewResultsSchema), examWorkflow.boardReviewResultsCtrl);
+router.post('/exams/results/approve', authorize('academics', 'approve', { subDomain: 'results' }), strictExamBranchOnly, validate(approveOrPublishResultsSchema), examWorkflow.approveSessionResultsCtrl);
+router.post('/exams/results/publish', authorize('academics', 'approve', { subDomain: 'results' }), strictExamBranchOnly, validate(approveOrPublishResultsSchema), examWorkflow.publishSessionResultsCtrl);
+router.post('/exams/results/:id/correct', authorize('academics', 'approve', { subDomain: 'results' }), strictExamBranchOnly, validate(correctPublishedResultSchema), examWorkflow.correctPublishedResultCtrl);
 
 export default router;

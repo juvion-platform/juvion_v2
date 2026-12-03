@@ -69,6 +69,7 @@ export const NAV_ITEMS: NavItem[] = [
       { label: 'Evaluation', section: true },
       { to: '/exams/question-papers', label: 'Question Papers' },
       { to: '/exams/evaluation', label: 'Evaluation & Marks' },
+      { to: '/exams/results', label: 'Results Management' },
       { label: 'Setup', section: true },
       { to: '/exams/configuration', label: 'Configuration' },
     ],

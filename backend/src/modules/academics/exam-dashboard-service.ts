@@ -32,6 +32,7 @@ import { ExamAccommodation } from '../../models/academic-ops/ExamAccommodation';
 import { QuestionPaper } from '../../models/academic-ops/QuestionPaper';
 import { ExamScript } from '../../models/academic-ops/ExamScript';
 import { EvaluatorAllocation } from '../../models/academic-ops/EvaluatorAllocation';
+import { ResultVersion } from '../../models/academic-ops/ResultVersion';
 
 export interface ExamDashboardFilters {
   academicYearId?: string;
@@ -337,6 +338,7 @@ export async function getExamDashboard(
     assignedScriptsCount,
     lockedMarksCount,
     evaluatorAllocationsCount,
+    resultVersionsCount,
   ] = await Promise.all([
     ExamSession.countDocuments({
       ...sessionQuery,
@@ -368,7 +370,7 @@ export async function getExamDashboard(
     ExternalMark.find(markFilter)
       .select('studentId courseId semesterId examType validatedAt')
       .lean(),
-    SemesterResult.countDocuments({ ...resultFilter, status: { $in: ['computed', 'board_review'] } }),
+    SemesterResult.countDocuments({ ...resultFilter, status: { $in: ['computed', 'dept_verified', 'board_review', 'approved'] } }),
     SemesterResult.countDocuments({ ...resultFilter, status: 'published' }),
     SemesterResult.countDocuments(resultFilter),
     RevaluationRequest.countDocuments(revalFilter),
@@ -415,6 +417,7 @@ export async function getExamDashboard(
     ExamScript.countDocuments({ collegeId: collegeOid, ...opsSessionFilter, assignedEvaluatorId: { $exists: true } }),
     ExternalMark.countDocuments({ ...markFilter, locked: true }),
     EvaluatorAllocation.countDocuments({ collegeId: collegeOid, ...opsSessionFilter, status: { $ne: 'revoked' } }),
+    ResultVersion.countDocuments({ ...resultFilter }),
   ]);
 
   const questionPapersCount = qpDocs.length;
@@ -823,6 +826,7 @@ export async function getExamDashboard(
       assignedScriptsCount,
       lockedMarksCount,
       evaluatorAllocationsCount,
+      resultVersionsCount,
     },
     sessionsOverview,
     readiness,

@@ -14,6 +14,7 @@ import * as htSvc from './exam-hall-ticket-service';
 import * as opsSvc from './exam-operations-service';
 import * as qpSvc from './exam-question-paper-service';
 import * as evalSvc from './exam-evaluation-service';
+import * as resultsSvc from './exam-results-service';
 import { QP_MAX_BYTES } from '../../shared/storage/exam-storage';
 
 const safeDownloadFilename = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, '_');
@@ -1030,6 +1031,103 @@ export async function listSessionExternalMarksCtrl(req: AuthRequest, res: Respon
   try {
     const { examSessionId, courseId, verificationStatus } = req.query as Record<string, string | undefined>;
     res.json(await evalSvc.listSessionExternalMarks(req.collegeId!, { examSessionId, courseId, verificationStatus }));
+  } catch (e) {
+    next(e);
+  }
+}
+
+// ═══ Phase 5: Results Management, Approval Hierarchy & Versioning ═══
+
+export async function listSessionResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const q = ((req as any).validatedQuery ?? req.query) as Record<string, string | number | undefined>;
+    res.json(
+      await resultsSvc.listSessionResults(
+        req.collegeId!,
+        {
+          examSessionId: q.examSessionId as string | undefined,
+          semesterId: q.semesterId as string | undefined,
+          status: q.status as string | undefined,
+          studentId: q.studentId as string | undefined,
+          page: q.page !== undefined ? Number(q.page) : undefined,
+          limit: q.limit !== undefined ? Number(q.limit) : undefined,
+        },
+        req.authScope,
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function getSessionResultAnalyticsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const q = ((req as any).validatedQuery ?? req.query) as { examSessionId: string; semesterId?: string };
+    res.json(await resultsSvc.getSessionResultAnalytics(req.collegeId!, q.examSessionId, { semesterId: q.semesterId }, req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function listResultVersionsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await resultsSvc.listResultVersions(req.collegeId!, req.params.id as string, req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function previewSessionResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await resultsSvc.previewSessionResults(req.collegeId!, req.body, req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function computeSessionResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.status(201).json(await resultsSvc.computeSessionResults(req.collegeId!, req.body, actorOf(req), req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function deptVerifyResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await resultsSvc.deptVerifyResults(req.collegeId!, req.body, actorOf(req), req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function boardReviewResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await resultsSvc.boardReviewResults(req.collegeId!, req.body, actorOf(req), req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function approveSessionResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await resultsSvc.approveSessionResults(req.collegeId!, req.body, actorOf(req), req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function publishSessionResultsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await resultsSvc.publishSessionResults(req.collegeId!, req.body, actorOf(req), req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function correctPublishedResultCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.status(201).json(await resultsSvc.correctPublishedResult(req.collegeId!, req.params.id as string, req.body, actorOf(req), req.authScope));
   } catch (e) {
     next(e);
   }

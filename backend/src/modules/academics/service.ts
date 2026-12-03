@@ -3985,10 +3985,10 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
     authScope?: AuthScope,
   ) {
     const filter: any = { collegeId };
-    if (studentId) filter.studentId = studentId;
     if (semesterId) filter.semesterId = semesterId;
     if (status) filter.currentStatus = status;
-    if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
+    await scopeViaStudents(filter, authScope, collegeId, Student);
+    intersectStudentFilter(filter, studentId);
     await restrictToPublished(filter, collegeId, authScope);
     return paginate(Backlog, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE, 'courseId', 'semesterId'] as any);
   }

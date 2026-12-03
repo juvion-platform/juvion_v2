@@ -646,3 +646,46 @@ export const lockCourseSessionMarks = (data: { examSessionId: string; courseId: 
 export const unlockOrCorrectLockedMark = (id: string, data: { action: 'unlock' | 'correct'; reason: string; marksObtained?: number; markStatus?: string; remarks?: string }) =>
   api.post(`/academics/exams/evaluation/marks/${id}/unlock-or-correct`, data).then((r) => r.data);
 
+// ═══ Phase 5: Results Management, Approval Hierarchy & Versioning ═══
+
+export const previewSessionResults = (data: { examSessionId: string; semesterId?: string; courseId?: string; studentIds?: string[]; allowSubmittedMarks?: boolean }) =>
+  api.post('/academics/exams/results/preview', data).then((r) => r.data);
+
+export const computeSessionResults = (data: { examSessionId: string; semesterId?: string; studentIds?: string[] }) =>
+  api.post('/academics/exams/results/compute', data).then((r) => r.data);
+
+export const deptVerifyResults = (data: { examSessionId: string; semesterId?: string; studentIds?: string[]; remarks?: string }) =>
+  api.post('/academics/exams/results/dept-verify', data).then((r) => r.data);
+
+export const boardReviewResults = (data: { examSessionId: string; semesterId?: string; studentIds?: string[]; boardDecision?: string }) =>
+  api.post('/academics/exams/results/board-review', data).then((r) => r.data);
+
+export const approveSessionResults = (data: { examSessionId: string; semesterId?: string; studentIds?: string[]; reason?: string }) =>
+  api.post('/academics/exams/results/approve', data).then((r) => r.data);
+
+export const publishSessionResults = (data: { examSessionId: string; semesterId?: string; studentIds?: string[]; reason?: string }) =>
+  api.post('/academics/exams/results/publish', data).then((r) => r.data);
+
+export const correctPublishedResult = (
+  id: string,
+  data: {
+    reason: string;
+    markAdjustments?: Array<{ courseId: string; externalMarks?: number; markStatus?: 'present' | 'absent' | 'withheld' | 'malpractice' }>;
+  },
+) => api.post(`/academics/exams/results/${id}/correct`, data).then((r) => r.data);
+
+export const listSessionResults = (params: { examSessionId?: string; semesterId?: string; status?: string; studentId?: string; page?: number; limit?: number } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/results', { params: cleaned }).then((r) => r.data);
+};
+
+export const listResultVersions = (id: string) =>
+  api.get(`/academics/exams/results/${id}/versions`).then((r) => r.data);
+
+export const getSessionResultAnalytics = (examSessionId: string, semesterId?: string) =>
+  api.get('/academics/exams/results/analytics', { params: semesterId ? { examSessionId, semesterId } : { examSessionId } }).then((r) => r.data);
+
+export const listBacklogsRegister = (params: { page?: number; limit?: number; studentId?: string } = {}) =>
+  api.get('/academics/backlogs', { params }).then((r) => r.data);
+
+

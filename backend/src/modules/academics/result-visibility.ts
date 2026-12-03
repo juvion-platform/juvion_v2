@@ -8,6 +8,7 @@
  */
 import { Types } from 'mongoose';
 import { SemesterResult } from '../../models/academic-ops/SemesterResult';
+import { ResultVersion } from '../../models/academic-ops/ResultVersion';
 import { Student } from '../../models/people/Student';
 import { AppError } from '../../middleware/errorHandler';
 import { createAuditLog } from '../../shared/audit';
@@ -93,12 +94,40 @@ export async function reopenBoardReviewResults(
   for (const [semesterId, studentSet] of bySemester) {
     const studentIds = [...studentSet];
     if (!studentIds.length) continue;
+    const targetRows = await SemesterResult.find({
+      collegeId,
+      semesterId,
+      status: { $in: ['dept_verified', 'board_review'] },
+      studentId: { $in: studentIds },
+    })
+      .select('_id')
+      .lean();
+    if (!targetRows.length) continue;
+    const targetIds = targetRows.map((r) => r._id);
     const res = await SemesterResult.updateMany(
-      { collegeId, semesterId, status: 'board_review', studentId: { $in: studentIds } },
-      { $set: { status: 'computed' } },
+      { _id: { $in: targetIds }, collegeId, status: { $in: ['dept_verified', 'board_review'] } },
+      {
+        $set: { status: 'computed' },
+        $unset: { deptVerifiedBy: 1, deptVerifiedAt: 1, boardReviewedBy: 1, boardReviewedAt: 1, boardDecision: 1 },
+      },
     );
     const count = res.modifiedCount ?? 0;
     if (count > 0) {
+      await ResultVersion.updateMany(
+        { collegeId, semesterResultId: { $in: targetIds }, status: { $in: ['dept_verified', 'board_review'] } },
+        {
+          $set: { status: 'computed' },
+          $unset: {
+            verifiedBy: 1,
+            verifiedByName: 1,
+            verifiedAt: 1,
+            boardReviewedBy: 1,
+            boardReviewedByName: 1,
+            boardReviewedAt: 1,
+            boardDecision: 1,
+          },
+        },
+      );
       totalReopened += count;
       await createAuditLog({
         collegeId,

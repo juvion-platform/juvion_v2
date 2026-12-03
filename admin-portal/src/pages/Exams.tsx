@@ -16,6 +16,7 @@ import ExamHallTicketsPage from './exams/ExamHallTicketsPage';
 import ExamDayOpsPage from './exams/ExamDayOpsPage';
 import ExamQuestionPapersPage from './exams/ExamQuestionPapersPage';
 import ExamEvaluationPage from './exams/ExamEvaluationPage';
+import ExamResultsPage from './exams/ExamResultsPage';
 
 function ExamsShell({ children }: { children: React.ReactNode }) {
   return (
@@ -140,6 +141,14 @@ export default function Exams() {
           element={
             <RequireExamBranchAccess subDomain="evaluation">
               <ExamEvaluationPage />
+            </RequireExamBranchAccess>
+          }
+        />
+        <Route
+          path="results"
+          element={
+            <RequireExamBranchAccess subDomain="results">
+              <ExamResultsPage />
             </RequireExamBranchAccess>
           }
         />

@@ -61,6 +61,9 @@ import { QuestionPaper } from '../models/academic-ops/QuestionPaper';
 import { ExamScript } from '../models/academic-ops/ExamScript';
 import { EvaluatorAllocation } from '../models/academic-ops/EvaluatorAllocation';
 import { ExternalMark } from '../models/academic-ops/ExternalMark';
+import { SemesterResult } from '../models/academic-ops/SemesterResult';
+import { GradeCard } from '../models/academic-ops/GradeCard';
+import { ResultVersion } from '../models/academic-ops/ResultVersion';
 import {
   createQuestionPaperAssignment,
   uploadQuestionPaperBinary,
@@ -125,6 +128,8 @@ export interface ExamSeedCounts {
   examScripts: number;
   evaluatorAllocations: number;
   externalMarks: number;
+  semesterResults: number;
+  resultVersions: number;
 }
 
 export interface ExamDemoSeedSummary {
@@ -185,6 +190,8 @@ export async function runExamDemoSeed(opts: {
     examScripts: 0,
     evaluatorAllocations: 0,
     externalMarks: 0,
+    semesterResults: 0,
+    resultVersions: 0,
   };
   const skipped: ExamSeedCounts = { ...created };
 
@@ -1572,6 +1579,166 @@ export async function runExamDemoSeed(opts: {
         }
       } else {
         skipped.externalMarks += exMarks;
+      }
+
+      // ── Phase 5 Extension: Sample ResultVersions & SemesterResults ──
+      const exRv = await ResultVersion.countDocuments({ collegeId, examSessionId: sessOpen._id });
+      if (exRv === 0) {
+        const regList = await ExamRegistration.find({
+          collegeId,
+          examSessionId: sessOpen._id,
+          status: { $in: ['approved', 'registered'] },
+          isEligible: true,
+        })
+          .limit(6)
+          .lean();
+        const uniqStuPairs = new Map<string, { studentId: Types.ObjectId; semesterId: Types.ObjectId; courseId: Types.ObjectId }>();
+        for (const r of regList) {
+          const k = `${String(r.studentId)}:${String(r.semesterId)}`;
+          if (!uniqStuPairs.has(k)) {
+            uniqStuPairs.set(k, { studentId: r.studentId as any, semesterId: r.semesterId as any, courseId: r.courseId as any });
+          }
+          if (uniqStuPairs.size >= 4) break;
+        }
+        const statusCycle = ['published', 'approved', 'board_review', 'computed'] as const;
+        let idx = 0;
+        for (const pair of uniqStuPairs.values()) {
+          const existingSr = await SemesterResult.findOne({ collegeId, studentId: pair.studentId, semesterId: pair.semesterId }).lean();
+          if (existingSr) {
+            skipped.semesterResults += 1;
+            continue;
+          }
+          const courseDoc = await Course.findOne({ _id: pair.courseId, collegeId }).lean();
+          if (!courseDoc) continue;
+          const st = statusCycle[idx % statusCycle.length]!;
+          const extScore = st === 'computed' ? 22 : Math.min(68, 50 + idx * 5);
+          const intScore = 24;
+          const totalScore = intScore + extScore;
+          const passed = extScore >= 25;
+          const grade = totalScore >= 80 ? 'A+' : totalScore >= 70 ? 'A' : passed ? 'B+' : 'F';
+          const gp = totalScore >= 80 ? 9 : totalScore >= 70 ? 8 : passed ? 7 : 0;
+          const sgpa = gp;
+          const credits = Number(courseDoc.credits ?? 3);
+
+          await GradeCard.findOneAndUpdate(
+            { collegeId, examSessionId: sessOpen._id, studentId: pair.studentId, courseId: pair.courseId },
+            {
+              $setOnInsert: {
+                collegeId,
+                examSessionId: sessOpen._id,
+                semesterId: pair.semesterId,
+                studentId: pair.studentId,
+                courseId: pair.courseId,
+                internalMarks: intScore,
+                internalMax: 30,
+                externalMarks: extScore,
+                externalMax: 70,
+                totalMarks: totalScore,
+                totalMax: 100,
+                percentage: totalScore,
+                grade,
+                gradePoints: gp,
+                credits,
+                markStatus: 'present',
+                result: passed ? 'pass' : 'fail',
+                attemptType: 'regular',
+                attemptNumber: 1,
+                policyId: sessOpen.examPolicyId,
+                policyVersion: sessOpen.examPolicyVersion ?? 1,
+                resultVersion: 1,
+              },
+            },
+            { upsert: true, new: true },
+          );
+
+          const srDoc = await SemesterResult.findOneAndUpdate(
+            { collegeId, studentId: pair.studentId, semesterId: pair.semesterId },
+            {
+              $setOnInsert: {
+                collegeId,
+                studentId: pair.studentId,
+                semesterId: pair.semesterId,
+                examSessionId: sessOpen._id,
+                policyId: sessOpen.examPolicyId,
+                policyVersion: sessOpen.examPolicyVersion ?? 1,
+                attemptType: 'regular',
+                currentVersion: 1,
+                sgpa,
+                cgpa: sgpa,
+                totalCreditsRegistered: credits,
+                totalCreditsEarned: passed ? credits : 0,
+                backlogs: passed ? 0 : 1,
+                result: passed ? 'pass' : 'fail',
+                status: st,
+                ...(st === 'published' ? { publishedAt: new Date() } : {}),
+              },
+            },
+            { upsert: true, new: true },
+          );
+          created.semesterResults += 1;
+
+          const rv = await ResultVersion.create({
+            collegeId,
+            examSessionId: sessOpen._id,
+            semesterId: pair.semesterId,
+            studentId: pair.studentId,
+            semesterResultId: srDoc._id,
+            version: 1,
+            status: st,
+            policyId: sessOpen.examPolicyId,
+            policyVersion: sessOpen.examPolicyVersion ?? 1,
+            attemptType: 'regular',
+            isCorrection: false,
+            sgpa,
+            cgpa: sgpa,
+            totalCreditsRegistered: credits,
+            totalCreditsEarned: passed ? credits : 0,
+            backlogs: passed ? 0 : 1,
+            result: passed ? 'pass' : 'fail',
+            promotionStatus: 'pending',
+            courses: [
+              {
+                courseId: courseDoc._id,
+                courseCode: courseDoc.code,
+                courseName: courseDoc.name,
+                courseType: courseDoc.type,
+                credits,
+                internalMarks: intScore,
+                internalMax: 30,
+                externalMarks: extScore,
+                externalMax: 70,
+                totalMarks: totalScore,
+                totalMax: 100,
+                percentage: totalScore,
+                grade,
+                gradePoints: gp,
+                markStatus: 'present',
+                result: passed ? 'pass' : 'fail',
+                attemptType: 'regular',
+                attemptNumber: 1,
+                isAuditExcluded: false,
+              },
+            ],
+            computedBy: adminUser?._id,
+            computedByName: actor.userName,
+            computedAt: new Date(),
+            ...(st === 'published' ? { publishedBy: adminUser?._id, publishedByName: actor.userName, publishedAt: new Date() } : {}),
+          });
+          await SemesterResult.updateOne(
+            { _id: srDoc._id, collegeId },
+            {
+              $set: {
+                latestResultVersionId: rv._id,
+                ...(st === 'published' ? { publishedVersionId: rv._id } : {}),
+              },
+            },
+          );
+          created.resultVersions += 1;
+          idx++;
+        }
+      } else {
+        skipped.resultVersions += exRv;
+        skipped.semesterResults += await SemesterResult.countDocuments({ collegeId, examSessionId: sessOpen._id });
       }
     }
   }
