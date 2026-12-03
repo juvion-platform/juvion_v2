@@ -223,7 +223,10 @@ async function evaluateSessionCandidates(
     const [studentId, semesterId] = groupKey.split(':') as [string, string];
     const student: any = studentMap.get(studentId);
     const existingSr = srMap.get(groupKey);
-    const isLocked = Boolean(existingSr && (RESULT_LOCKED_STATUSES as readonly string[]).includes(existingSr.status ?? ''));
+    const isLocked = Boolean(
+      existingSr &&
+        ((RESULT_LOCKED_STATUSES as readonly string[]).includes(existingSr.status ?? '') || existingSr.publishedVersionId),
+    );
 
     const blockers: string[] = [];
     const courseOutcomes: ComputedCourseOutcome[] = [];
@@ -503,6 +506,7 @@ export async function computeSessionResults(
           studentId: stuOid,
           semesterId: semOid,
           status: { $nin: [...RESULT_LOCKED_STATUSES] },
+          $or: [{ publishedVersionId: { $exists: false } }, { publishedVersionId: null }],
         },
         {
           $setOnInsert: {
@@ -970,20 +974,48 @@ export async function publishSessionResults(
 
   let publishedCount = 0;
   for (const r of rows) {
+    const targetRvId = r.latestResultVersionId;
+    const pendingRv: any = targetRvId
+      ? await ResultVersion.findOne({ _id: targetRvId, collegeId, status: 'approved' }).lean()
+      : null;
+
+    const derivedWithheld = pendingRv
+      ? (pendingRv.courses ?? []).filter((c: any) => c.markStatus === 'withheld').length
+      : undefined;
+    const derivedMalpractice = pendingRv
+      ? (pendingRv.courses ?? []).filter((c: any) => c.markStatus === 'malpractice').length
+      : undefined;
+    const derivedAbsent = pendingRv
+      ? (pendingRv.courses ?? []).filter((c: any) => c.markStatus === 'absent').length
+      : undefined;
+
     const upd = await SemesterResult.findOneAndUpdate(
       {
         _id: r._id,
         collegeId,
         status: 'approved',
         result: { $ne: 'incomplete' },
-        ...(r.latestResultVersionId ? { latestResultVersionId: r.latestResultVersionId } : {}),
+        ...(targetRvId ? { latestResultVersionId: targetRvId } : {}),
       },
       {
         $set: {
           status: 'published',
           publishedAt: now,
           ...(actorOid ? { publishedBy: actorOid } : {}),
-          ...(r.latestResultVersionId ? { publishedVersionId: r.latestResultVersionId } : {}),
+          ...(targetRvId ? { publishedVersionId: targetRvId } : {}),
+          ...(pendingRv
+            ? {
+                sgpa: pendingRv.sgpa,
+                cgpa: pendingRv.cgpa,
+                totalCreditsRegistered: pendingRv.totalCreditsRegistered,
+                totalCreditsEarned: pendingRv.totalCreditsEarned,
+                backlogs: pendingRv.backlogs,
+                result: pendingRv.result,
+                withheldCount: derivedWithheld,
+                malpracticeCount: derivedMalpractice,
+                absentCount: derivedAbsent,
+              }
+            : {}),
         },
       },
       { new: true },
@@ -991,11 +1023,11 @@ export async function publishSessionResults(
     if (!upd) continue;
     publishedCount++;
 
-    const targetRvId = upd.latestResultVersionId ?? r.latestResultVersionId;
+    const resolvedRvId = upd.latestResultVersionId ?? targetRvId;
     let publishedRv: any = null;
-    if (targetRvId) {
+    if (resolvedRvId) {
       publishedRv = await ResultVersion.findOneAndUpdate(
-        { _id: targetRvId, collegeId, status: 'approved' },
+        { _id: resolvedRvId, collegeId, status: 'approved' },
         {
           $set: {
             status: 'published',
@@ -1009,6 +1041,24 @@ export async function publishSessionResults(
     }
 
     const verNum = Number(publishedRv?.version ?? upd.currentVersion ?? 1);
+    if (publishedRv?._id) {
+      await ResultVersion.updateMany(
+        {
+          collegeId,
+          semesterResultId: upd._id,
+          _id: { $ne: publishedRv._id },
+          version: { $lt: verNum },
+          status: { $in: ['published', 'approved', 'computed', 'dept_verified', 'board_review'] },
+        },
+        {
+          $set: {
+            status: 'superseded',
+            supersededByVersionId: publishedRv._id,
+            supersededAt: now,
+          },
+        },
+      );
+    }
     for (const pc of publishedRv?.courses ?? []) {
       await GradeCard.findOneAndUpdate(
         { collegeId, examSessionId: sessionOid, studentId: upd.studentId, courseId: pc.courseId },
@@ -1301,11 +1351,22 @@ export async function correctPublishedResult(
     throw err;
   }
 
+  const activePublishedRvId = existing.publishedVersionId
+    ? existing.publishedVersionId
+    : (
+        await ResultVersion.findOne({ collegeId, semesterResultId: existing._id, status: 'published' })
+          .sort({ version: -1 })
+          .select('_id')
+          .lean()
+      )?._id;
+
   const versionMatch =
     existing.currentVersion !== undefined && existing.currentVersion !== null
       ? { currentVersion: existing.currentVersion }
       : { currentVersion: { $exists: false } };
 
+  // Keep published snapshot fields (sgpa, cgpa, result, publishedAt, publishedBy, publishedVersionId)
+  // untouched while v(n+1) undergoes dept_verification -> board_review -> principal_approval -> republication.
   const updatedSr = await SemesterResult.findOneAndUpdate(
     {
       _id: existing._id,
@@ -1315,21 +1376,13 @@ export async function correctPublishedResult(
     },
     {
       $set: {
-        sgpa: prev.sgpa,
-        cgpa: prev.cgpa,
-        totalCreditsRegistered: prev.totalCreditsRegistered,
-        totalCreditsEarned: prev.totalCreditsEarned,
-        backlogs: prev.backlogs,
-        withheldCount: prev.withheldCount,
-        malpracticeCount: prev.malpracticeCount,
-        absentCount: prev.absentCount,
-        result: prev.result,
         currentVersion: nextVersionNum,
         latestResultVersionId: newVersion._id,
         status: 'computed',
         correctionCount: Number(existing.correctionCount ?? 0) + 1,
         lastCorrectedAt: now,
         lastCorrectionReason: input.reason.trim(),
+        ...(activePublishedRvId ? { publishedVersionId: activePublishedRvId } : {}),
       },
       $unset: {
         deptVerifiedBy: 1,
@@ -1340,8 +1393,6 @@ export async function correctPublishedResult(
         approvedBy: 1,
         approvedAt: 1,
         approvalReason: 1,
-        publishedBy: 1,
-        publishedAt: 1,
       },
     },
     { new: true },
@@ -1353,14 +1404,14 @@ export async function correctPublishedResult(
     throw new AppError(409, 'Concurrent correction or status change detected on semester result; retry');
   }
 
-  // Mark prior version(s) superseded ONLY AFTER SemesterResult CAS succeeds
-  // GradeCards & Backlogs remain aligned to the published snapshot until v(n+1) completes approval & publication.
+  // Mark only unpublished/draft prior version(s) superseded here; any active published version remains
+  // published & student-visible until v(n+1) completes approval and publication.
   await ResultVersion.updateMany(
     {
       collegeId,
       semesterResultId: existing._id,
       version: { $lt: nextVersionNum },
-      status: { $in: ['published', 'approved', 'computed', 'dept_verified', 'board_review'] },
+      status: { $in: ['approved', 'computed', 'dept_verified', 'board_review'] },
     },
     {
       $set: {
@@ -1406,10 +1457,15 @@ export async function listSessionResults(
   if (filters.semesterId) query.semesterId = toOid(filters.semesterId, 'semesterId');
   if (filters.status) query.status = filters.status;
 
-  if (authScope && isSelfScoped(authScope)) {
+  const selfView = Boolean(authScope && isSelfScoped(authScope));
+  if (selfView && authScope) {
     if (filters.studentId) query.studentId = toOid(filters.studentId, 'studentId');
     applyAuthScope(query, authScope, { selfField: 'studentId' });
-    query.status = 'published';
+    delete query.status;
+    query.$and = [
+      ...((query.$and as unknown[]) ?? []),
+      { $or: [{ status: 'published' }, { publishedVersionId: { $exists: true, $ne: null } }] },
+    ];
   } else {
     const explicitIds = filters.studentId ? [String(toOid(filters.studentId, 'studentId'))] : undefined;
     const scoped = await scopedStudentIds(collegeId, authScope);
@@ -1421,18 +1477,43 @@ export async function listSessionResults(
 
   const page = Math.max(1, Number(filters.page ?? 1));
   const limit = Math.min(200, Math.max(1, Number(filters.limit ?? 50)));
-  const [items, total] = await Promise.all([
+  const [rawItems, total] = await Promise.all([
     SemesterResult.find(query)
       .populate({ path: 'studentId', select: 'rollNumber branchId programmeId personId', populate: { path: 'personId', select: 'name' } })
       .populate('semesterId', 'name number')
       .populate('examSessionId', 'code name examType')
       .populate('latestResultVersionId', 'version status isCorrection correctionReason computedAt approvedAt publishedAt')
+      .populate('publishedVersionId', 'version status isCorrection sgpa cgpa totalCreditsRegistered totalCreditsEarned backlogs result computedAt approvedAt publishedAt')
       .sort({ updatedAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
     SemesterResult.countDocuments(query),
   ]);
+
+  const items = selfView
+    ? rawItems.map((item: any) => {
+        const pv = item.publishedVersionId && typeof item.publishedVersionId === 'object' ? item.publishedVersionId : null;
+        if (item.status === 'published' || !pv) {
+          const { lastCorrectedAt: _lca, lastCorrectionReason: _lcr, ...rest } = item;
+          return rest;
+        }
+        return {
+          ...item,
+          status: 'published',
+          currentVersion: pv.version,
+          sgpa: pv.sgpa,
+          cgpa: pv.cgpa,
+          totalCreditsRegistered: pv.totalCreditsRegistered,
+          totalCreditsEarned: pv.totalCreditsEarned,
+          backlogs: pv.backlogs,
+          result: pv.result,
+          latestResultVersionId: pv,
+          lastCorrectedAt: undefined,
+          lastCorrectionReason: undefined,
+        };
+      })
+    : rawItems;
 
   return { items, total, page, limit };
 }
@@ -1441,21 +1522,42 @@ export async function listResultVersions(
   collegeId: string,
   semesterResultId: string,
   authScope?: AuthScope,
-) {
+): Promise<{ semesterResult: Record<string, unknown> | null; versions: any[] }> {
   const srId = toOid(semesterResultId, 'semesterResultId');
   const sr = await SemesterResult.findOne({ _id: srId, collegeId }).lean();
   if (!sr) throw new AppError(404, 'Semester result not found');
 
   await assertStudentVisible(collegeId, String(sr.studentId), authScope);
   const rvQuery: Record<string, unknown> = { collegeId, semesterResultId: srId };
-  if (isSelfScoped(authScope)) {
-    if (sr.status !== 'published') return { semesterResult: null, versions: [] };
+  const selfView = isSelfScoped(authScope);
+  if (selfView) {
+    if (sr.status !== 'published' && !sr.publishedVersionId) return { semesterResult: null, versions: [] };
     rvQuery.status = 'published';
   }
 
   const versions = await ResultVersion.find(rvQuery)
     .sort({ version: -1 })
     .lean();
+  if (selfView && sr.status !== 'published' && versions[0]) {
+    const pv = versions[0];
+    return {
+      semesterResult: {
+        ...sr,
+        status: 'published',
+        currentVersion: pv.version,
+        sgpa: pv.sgpa,
+        cgpa: pv.cgpa,
+        totalCreditsRegistered: pv.totalCreditsRegistered,
+        totalCreditsEarned: pv.totalCreditsEarned,
+        backlogs: pv.backlogs,
+        result: pv.result,
+        latestResultVersionId: pv._id,
+        lastCorrectedAt: undefined,
+        lastCorrectionReason: undefined,
+      },
+      versions,
+    };
+  }
   return { semesterResult: sr, versions };
 }
 

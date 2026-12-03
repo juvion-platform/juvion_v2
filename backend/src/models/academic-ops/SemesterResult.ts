@@ -71,10 +71,7 @@ schema.index(
   { collegeId: 1, examSessionId: 1, studentId: 1, semesterId: 1 },
   { unique: true, partialFilterExpression: { examSessionId: { $type: 'objectId' } }, name: 'uniq_semester_result_session' },
 );
-schema.index(
-  { collegeId: 1, studentId: 1, semesterId: 1 },
-  { unique: true, partialFilterExpression: { examSessionId: { $exists: false } }, name: 'uniq_semester_result_legacy' },
-);
+schema.index({ collegeId: 1, studentId: 1, semesterId: 1 });
 schema.index({ collegeId: 1, examSessionId: 1, status: 1 });
 
 export const SemesterResult = model<ISemesterResult>('SemesterResult', schema);

@@ -38,6 +38,7 @@ describe('012 Phase 5 — Policy-Driven Results, Approval Hierarchy & Versioning
   let stuCse2Id = '';
   let stuEceId = '';
   let stuCse1Token = '';
+  let stuCse2Token = '';
   let sr1IdSaved = '';
 
   const makeStaffToken = async (code: string, personaType: string, role = 'staff') => {
@@ -156,6 +157,7 @@ describe('012 Phase 5 — Policy-Driven Results, Approval Hierarchy & Versioning
     stuCse2Id = String(s2.student._id);
     stuEceId = String(sEce.student._id);
     stuCse1Token = s1.token!;
+    stuCse2Token = s2.token!;
     await Student.updateMany(
       { _id: { $in: [stuCse1Id, stuCse2Id, stuEceId] } },
       { $set: { regulationId: fx.regulation._id } },
@@ -375,11 +377,39 @@ describe('012 Phase 5 — Policy-Driven Results, Approval Hierarchy & Versioning
     expect(corrRes.body.resultVersion.result).toBe('pass');
     expect(corrRes.body.semesterResult.status).toBe('computed');
 
+    // While v2 correction is pending republication, stuCse2 still sees unchanged published v1!
+    const stu2DuringCorrection = await api.as(stuCse2Token).get(`/api/academics/exams/results?examSessionId=${sessionId}`);
+    expect(stu2DuringCorrection.status).toBe(200);
+    expect(stu2DuringCorrection.body.items).toHaveLength(1);
+    expect(stu2DuringCorrection.body.items[0].status).toBe('published');
+    expect(stu2DuringCorrection.body.items[0].currentVersion).toBe(1);
+    expect(stu2DuringCorrection.body.items[0].result).toBe('fail');
+    expect(stu2DuringCorrection.body.items[0].sgpa).toBe(5.14);
+
+    const stu2VersDuringCorrection = await api.as(stuCse2Token).get(`/api/academics/exams/results/${sr2._id}/versions`);
+    expect(stu2VersDuringCorrection.status).toBe(200);
+    expect(stu2VersDuringCorrection.body.versions).toHaveLength(1);
+    expect(stu2VersDuringCorrection.body.versions[0].version).toBe(1);
+    expect(stu2VersDuringCorrection.body.versions[0].status).toBe('published');
+
+    const stu2GradeCardsDuringCorrection = await api.as(stuCse2Token).get(`/api/academics/grade-cards?semesterId=${fx.sem1._id}`);
+    expect(stu2GradeCardsDuringCorrection.status).toBe(200);
+    const gcCs502Pending = stu2GradeCardsDuringCorrection.body.items.find((g: any) => String(g.courseId?._id ?? g.courseId) === course2Id);
+    expect(gcCs502Pending?.externalMarks).toBe(20);
+    expect(gcCs502Pending?.result).toBe('fail');
+
     // Walk v2 cleanly back through dept-verify -> board-review -> approve -> publish
     expect((await api.as(t.hodCse!).post('/api/academics/exams/results/dept-verify').send({ examSessionId: sessionId, studentIds: [stuCse2Id] })).status).toBe(200);
     expect((await api.as(t.exam!).post('/api/academics/exams/results/board-review').send({ examSessionId: sessionId, studentIds: [stuCse2Id] })).status).toBe(200);
     expect((await api.as(t.principal!).post('/api/academics/exams/results/approve').send({ examSessionId: sessionId, studentIds: [stuCse2Id] })).status).toBe(200);
     expect((await api.as(t.principal!).post('/api/academics/exams/results/publish').send({ examSessionId: sessionId, studentIds: [stuCse2Id] })).status).toBe(200);
+
+    // After v2 publication, stuCse2 now sees v2 (pass) and v1 is marked superseded
+    const stu2AfterPublish = await api.as(stuCse2Token).get(`/api/academics/exams/results?examSessionId=${sessionId}`);
+    expect(stu2AfterPublish.status).toBe(200);
+    expect(stu2AfterPublish.body.items).toHaveLength(1);
+    expect(stu2AfterPublish.body.items[0].currentVersion).toBe(2);
+    expect(stu2AfterPublish.body.items[0].result).toBe('pass');
 
     // Verify v2 published and v1 superseded in version history!
     const versRes = await api.as(t.exam!).get(`/api/academics/exams/results/${sr2._id}/versions`);

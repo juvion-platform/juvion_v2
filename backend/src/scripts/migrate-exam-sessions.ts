@@ -254,6 +254,11 @@ export async function applyExamSessionBackfill(opts: {
   backupDir?: string;
   mongoUri?: string;
 }): Promise<{ backupPath: string | null; sessionsCreated: number; recordsLinked: number; conflicts: BackfillConflict[] }> {
+  // Reconcile SemesterResult partial unique indexes so legacy (collegeId, studentId, semesterId)
+  // never conflicts with multi-session (regular/supplementary/improvement) records.
+  await SemesterResult.collection.dropIndex('collegeId_1_studentId_1_semesterId_1').catch(() => undefined);
+  await SemesterResult.syncIndexes();
+
   const plan = await planExamSessionBackfill();
   if (plan.groups.length === 0) {
     return { backupPath: null, sessionsCreated: 0, recordsLinked: 0, conflicts: plan.conflicts };

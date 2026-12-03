@@ -24,8 +24,13 @@ export function isSelfScoped(scope?: AuthScope): boolean {
 
 /** `{ studentId, semesterId }` pairs whose semester result is published. */
 async function publishedPairs(collegeId: string, studentFilter: unknown): Promise<Array<{ studentId: Types.ObjectId; semesterId: Types.ObjectId }>> {
-  const rows = await SemesterResult.find({ collegeId, status: 'published', ...(studentFilter !== undefined ? { studentId: studentFilter } : {}) })
-    .select('studentId semesterId').lean();
+  const rows = await SemesterResult.find({
+    collegeId,
+    $or: [{ status: 'published' }, { publishedVersionId: { $exists: true, $ne: null } }],
+    ...(studentFilter !== undefined ? { studentId: studentFilter } : {}),
+  })
+    .select('studentId semesterId')
+    .lean();
   return rows.map((r) => ({ studentId: r.studentId as unknown as Types.ObjectId, semesterId: r.semesterId as unknown as Types.ObjectId }));
 }
 

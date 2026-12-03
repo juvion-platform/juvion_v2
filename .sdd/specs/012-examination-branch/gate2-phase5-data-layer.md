@@ -5,8 +5,9 @@
 - **Round 2 Final Verdict:** **PASS (`0 CRITICAL / 0 HIGH / 0 MEDIUM`)**
 
 ## Verified Remediations
-1. **Partial Unique Indexes (`backend/src/models/academic-ops/SemesterResult.ts`):**
-   - Replaced single `{ collegeId, studentId, semesterId }` unique index with `uniq_semester_result_session` (`{ collegeId, examSessionId, studentId, semesterId }` where `examSessionId: { $type: 'objectId' }`) and `uniq_semester_result_legacy` (`{ collegeId, studentId, semesterId }` where `examSessionId: { $exists: false }`), supporting regular + supplementary/improvement coexistence for the same student and semester.
+1. **Partial Unique Index & Legacy Reconciliation (`backend/src/models/academic-ops/SemesterResult.ts`, `backend/src/scripts/migrate-exam-sessions.ts`):**
+   - Replaced single `{ collegeId, studentId, semesterId }` unique index with `uniq_semester_result_session` (`{ collegeId, examSessionId, studentId, semesterId }` where `examSessionId: { $type: 'objectId' }`) plus non-unique lookup index `{ collegeId, studentId, semesterId }` (avoiding MongoDB code 67 `CannotCreateIndex` on `$exists: false` partial filters), supporting regular + supplementary/improvement coexistence for the same student and semester.
+   - `migrate-exam-sessions.ts --apply` drops the legacy unique `collegeId_1_studentId_1_semesterId_1` index and calls `SemesterResult.syncIndexes()`, verified cleanly on live `juvion_v2`.
 2. **Atomic CAS Ordering & Publication Materialization (`exam-results-service.ts`):**
    - `evaluateSessionCandidates` scopes `SemesterResult` lock lookup by `examSessionId: sessionOid`, filters `priorGradeCards` strictly to published sessions/semesters for CGPA calculation, and derives `attemptNumber` from prior published attempts and backlog attempts.
    - `computeSessionResults` acquires `SemesterResult` CAS and `ResultVersion` CAS (catching `11000` on both into `skippedLocked[]`) and links `latestResultVersionId` before upserting `GradeCard` / `Backlog` and cleaning stale pre-approval regular backlogs on pass.
