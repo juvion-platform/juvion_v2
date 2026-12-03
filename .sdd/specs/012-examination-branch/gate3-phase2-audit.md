@@ -34,3 +34,9 @@ All three independent Phase 2 Gate 2 validators issued **PASS** verdicts after f
 - **Playwright Live & UI Verification (`$env:E2E_SKIP_SEED='true'`)**:
   - `tests/examination-branch.spec.ts` + `tests/exam-phase2.spec.ts`: **4/4 passed** (10.3s).
   - `playwright.exam-demo.config.ts` (`tests/exam-phase2-live.manual.ts`): **1/1 passed** (10.0s).
+
+## 2026-12-03 Phase 2/3 Checkpoint Closure Verification
+- **Backend Typecheck & Builds**: `npx --workspace=backend tsc --noEmit` (`exit 0`), `npm --workspace=backend run build` (`exit 0`), `npm --workspace=admin-portal run build` (`exit 0`).
+- **Full Backend Unit Run (`npm run test -w backend -- --no-file-parallelism`)**: **236 files / 2,249 tests passed (0 failed, 0 skipped)** prior to final Round 2 fencing hardening; **7 targeted exam + repaired unit suites (67 tests)** re-verified PASS after final edit.
+- **Post-Final-Edit Exam E2E + RBAC Walk (`vitest.e2e.config.ts --no-file-parallelism`)**: `exam-phase0.test.ts`, `exam-phase1.test.ts`, `exam-phase2.test.ts`, `exam-phase3.test.ts`, `rbac-route-walk.test.ts` — **5 files / 40 tests passed (0 failed, 0 skipped)**.
+- **Independent Gate 2 Re-Review**: All 3 validators (`9df4218c-9326-4d48-bdce-447e4d316786`, `d77e19fe-d9ad-43fa-8a06-5ab93a0a2b54`, `e81b294d-46e6-424c-9dbf-c7a2953e6753`) returned **PASS** (`0 C / 0 H / 0 M`).

@@ -337,14 +337,14 @@ describe('Phase 1 migration & demo seed (012)', () => {
     const dry = await runExamDemoSeed({ collegeId, dryRun: true });
     expect(dry.dryRun).toBe(true);
     expect(dry.created.examSessions).toBe(6);
-    expect(dry.created.examPolicies).toBe(3);
+    expect(dry.created.examPolicies).toBe(4);
     expect(await ExamSession.countDocuments({})).toBe(0);
 
     const first = await runExamDemoSeed({ collegeId });
     expect(first.dryRun).toBe(false);
     expect(first.created.examSessions).toBe(6);
-    expect(first.created.examPolicies).toBe(3);
-    expect(first.created.examPolicyVersions).toBe(4);
+    expect(first.created.examPolicies).toBe(4);
+    expect(first.created.examPolicyVersions).toBe(5);
     expect(first.created.gradeTemplates).toBe(3);
 
     const second = await runExamDemoSeed({ collegeId });
@@ -352,11 +352,11 @@ describe('Phase 1 migration & demo seed (012)', () => {
     expect(second.created.examPolicies).toBe(0);
     expect(second.created.gradeTemplates).toBe(0);
     expect(second.skipped.examSessions).toBe(6);
-    expect(second.skipped.examPolicies).toBe(3);
+    expect(second.skipped.examPolicies).toBe(4);
     expect(second.skipped.gradeTemplates).toBe(3);
 
-    expect(await ExamPolicy.countDocuments({ collegeId })).toBe(3);
-    expect(await ExamPolicyVersion.countDocuments({ collegeId })).toBe(4);
+    expect(await ExamPolicy.countDocuments({ collegeId })).toBe(4);
+    expect(await ExamPolicyVersion.countDocuments({ collegeId })).toBe(5);
     expect(await GradeTemplate.countDocuments({ collegeId })).toBe(3);
   });
 });

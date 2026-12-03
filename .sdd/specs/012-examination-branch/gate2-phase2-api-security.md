@@ -23,3 +23,6 @@
 - Staff-only guards and fail-closed `selfOnly && !studentId` checks across registrations, eligibility, fees, notifications, and timetables.
 - Separation of duties: Principal holds `academics:approve` (`exams,results`) and urgent Juvi publish authority; `ST-EXAM` & `hod` cannot approve registrations/timetables/notifications or grant exemptions/waivers.
 - Server-calculated fee breakdown with `'initializing'` atomic staging ledger, payment evidence verification (`studentId` match, `transactionRef` dedup, no false partial-waiver clearance), CSV formula injection escaping, and idempotent Juvi Notice outbox delivery.
+
+## 2026-12-03 Checkpoint Corrective Re-Review (`9df4218c-9326-4d48-bdce-447e4d316786`) — PASS (0 C, 0 H, 0 M, 0 L)
+- Verified `finishPendingExamWaiver` `StudentFeeAccount` upsert (prevents `'initializing'` deadlock on zero-net-debit invoices), `generateOrRecoverExamFeeInvoice` early `pendingExamWaiver` & `examWaiverVersion` CAS fences, `revisionLock` + `claimToken` lease serialization across timetable publish/revise/cancel, integer paise fee/waiver headroom math, `feeKind === breakdown.feeKind` matching, and approved `CondonationRequest` verification.

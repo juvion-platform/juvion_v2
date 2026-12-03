@@ -1,5 +1,14 @@
 # Tasks — Examination Branch (012), Phase 0
 
+## Active Phase 2/3 acceptance and Phase 4/5 assignment — 2026-12-03
+
+- [x] **Phase 2/3 Checkpoint Closed & Verified (`2026-12-03`)**:
+  - Preserved all Codex fee recovery (`billingSnapshot`), waiver durability (`pendingExamWaiver`, `appliedWaiverKeys`, `examWaiverVersion`), session `feeKind` matching (`exam-payment-evidence.ts`), and 4 unit fixture fixes (`account-deletion-push`, `document`, `migrate-exam-sessions`, `academics-persona-matrix`).
+  - Added `revisionLock` (`30s` TTL) + `claimToken` reservation fencing across `publishTimetableSchedule`, `revisePublishedTimetable`, and `cancelTimetableSchedule`; added `StudentFeeAccount` upsert in `finishPendingExamWaiver`; added approved `CondonationRequest` gating, integer paise pro-rata waiver headroom redistribution, and initializing/waiver CAS fences in `exam-fee-service.ts`.
+  - Docker MongoDB (`juvion_v2-mongodb-1`) & Redis (`juvion_v2-redis-1`) active; local `HT-026S1REG-00003.pdf` QR token independently verified HTTP 200.
+  - Verified: `npx --workspace=backend tsc --noEmit` (0), `npm --workspace=backend run build` (0), `npm --workspace=admin-portal run build` (0), full backend unit suite (`236/236` files, `2249/2249` tests pre-Round-2 + `7/7` targeted exam/repaired suites `67/67` post-final edit), and post-final-edit E2E suites (`exam-phase0..3.test.ts` + `rbac-route-walk.test.ts`: `5/5` files, `40/40` tests).
+  - All 3 independent Gate 2 validators returned PASS (`0 C / 0 H / 0 M`). Ready to push Phase 2/3 checkpoint to `origin/feat/examination-branch-raghuram`, then start Phase 4 -> Phase 5 sequentially (local commits only).
+
 ## Active Phase 2/3 assignment — 2026-12-01
 
 ### Antigravity handoff verification

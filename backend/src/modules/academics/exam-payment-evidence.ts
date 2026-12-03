@@ -1,3 +1,4 @@
+import { ExamSession } from '../../models/academic-ops/ExamSession';
 import { Types } from 'mongoose';
 import { Invoice } from '../../models/finance/Invoice';
 import { Payment } from '../../models/finance/Payment';
@@ -124,7 +125,9 @@ export async function evaluateStudentSessionFeeEvidence(
     };
   };
 
-  const examInvoices = invoices.filter((i) => i.examFeeKind !== 'condonation');
+  const session = await ExamSession.findOne({ collegeId, _id: examSessionId }).select('examType').lean();
+  const expectedKind = session && ['supplementary', 'improvement'].includes(session.examType) ? session.examType : 'regular';
+  const examInvoices = session ? invoices.filter(i => i.examFeeKind === expectedKind) : [];
   const condonationInvoices = invoices.filter(
     (i) =>
       i.examFeeKind === 'condonation' ||

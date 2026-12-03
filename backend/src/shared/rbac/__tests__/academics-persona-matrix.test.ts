@@ -28,7 +28,7 @@ describe('Academics persona × action matrix (012)', () => {
     ['staff', ['ST-EXAM'], 'create', 'exams,evaluation,results'],
     ['staff', ['ST-EXAM'], 'delete', 'exams,evaluation,results'],
     ['staff', ['ST-EXAM'], 'approve', 'deny'],
-    ['principal', ['L-PRIN'], 'approve', 'results'],
+    ['principal', ['L-PRIN'], 'approve', 'exams,results'],
     ['principal', ['L-PRIN'], 'create', 'none'],
     ['hod', ['F-HOD'], 'update', 'all'],
     ['hod', ['F-HOD'], 'approve', 'deny'],

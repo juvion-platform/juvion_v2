@@ -126,17 +126,61 @@ async function acquireDayReservationSlot(
   throw new AppError(409, 'Concurrent timetable publish conflict detected; retry now');
 }
 
+const REVISION_LOCK_TTL_MS = 30_000;
+
+async function acquireScheduleRevisionLock(
+  collegeId: string,
+  scheduleId: string,
+  expectedStatuses: string[],
+  expectedRevision: number | undefined,
+  claimToken: string,
+): Promise<void> {
+  const staleBefore = new Date(Date.now() - REVISION_LOCK_TTL_MS);
+  const revClause =
+    expectedRevision === undefined || expectedRevision === 1
+      ? { $or: [{ revisionNumber: expectedRevision ?? 1 }, { revisionNumber: { $exists: false } }] }
+      : { revisionNumber: expectedRevision };
+  const locked = await ExamSchedule.findOneAndUpdate(
+    {
+      _id: scheduleId,
+      collegeId,
+      status: { $in: expectedStatuses },
+      $and: [
+        revClause,
+        { $or: [{ revisionLock: { $exists: false } }, { 'revisionLock.at': { $lt: staleBefore } }] },
+      ],
+    },
+    { $set: { revisionLock: { token: claimToken, at: new Date() } } },
+    { new: true },
+  );
+  if (!locked) {
+    throw new AppError(409, 'Schedule changed concurrently; retry operation');
+  }
+}
+
+async function releaseScheduleRevisionLock(collegeId: string, scheduleId: string, claimToken: string): Promise<void> {
+  await ExamSchedule.updateOne(
+    { _id: scheduleId, collegeId, 'revisionLock.token': claimToken },
+    { $unset: { revisionLock: 1 } },
+  ).catch(() => undefined);
+}
+
 async function releaseDayReservationSlot(
   collegeId: string,
   dateKey: string,
   examScheduleId: Types.ObjectId,
+  claimToken?: string,
   maxRetries = 5,
 ): Promise<void> {
   const collegeOid = new Types.ObjectId(collegeId);
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     const doc = await ExamTimetableReservation.findOne({ collegeId: collegeOid, dateKey }).lean();
     if (!doc) return;
-    const filtered = doc.entries.filter((e) => String(e.examScheduleId) !== String(examScheduleId));
+    const filtered = doc.entries.filter((e) => {
+      if (String(e.examScheduleId) !== String(examScheduleId)) return true;
+      if (claimToken !== undefined) return e.claimToken !== claimToken;
+      return false;
+    });
     if (filtered.length === doc.entries.length) return;
     const updated = await ExamTimetableReservation.findOneAndUpdate(
       { _id: doc._id, collegeId, revision: doc.revision },
@@ -531,6 +575,10 @@ export async function publishTimetableSchedule(
   const studentIds = await resolveSessionCourseStudents(collegeId, sched.examSessionId as any, sched.courseId as any);
   const dateKey = toDateKey(sched.date);
 
+  const curRevision = sched.revisionNumber ?? 1;
+  const claimToken = new Types.ObjectId().toString();
+  await acquireScheduleRevisionLock(collegeId, scheduleId, ['draft', 'approved'], sched.revisionNumber, claimToken);
+
   const entry: ITimetableReservationEntry = {
     examScheduleId: sched._id as Types.ObjectId,
     examSessionId: sched.examSessionId as unknown as Types.ObjectId,
@@ -542,40 +590,59 @@ export async function publishTimetableSchedule(
     endTime: sched.endTime,
     scheduleGroup: sched.scheduleGroup,
     status: 'published',
+    claimToken,
   };
 
-  // Acquire durable CAS day reservation BEFORE flipping status -> scheduled
-  await acquireDayReservationSlot(collegeId, dateKey, entry);
+  let published: typeof sched | null = null;
+  let acquired = false;
+  try {
+    // Acquire durable CAS day reservation under revisionLock BEFORE flipping status -> scheduled
+    await acquireDayReservationSlot(collegeId, dateKey, entry);
+    acquired = true;
 
-  const published = await ExamSchedule.findOneAndUpdate(
-    { _id: scheduleId, collegeId, status: { $in: ['draft', 'approved'] } },
-    {
-      $set: {
-        status: 'scheduled',
-        publishedBy: actor.userId ? new Types.ObjectId(actor.userId) : undefined,
-        publishedAt: new Date(),
+    published = await ExamSchedule.findOneAndUpdate(
+      {
+        _id: scheduleId,
+        collegeId,
+        status: { $in: ['draft', 'approved'] },
+        'revisionLock.token': claimToken,
+        ...(sched.revisionNumber !== undefined ? { revisionNumber: curRevision } : {}),
       },
-      $push: {
-        revisionHistory: {
-          revision: sched.revisionNumber,
-          action: 'published',
-          date: sched.date,
-          startTime: sched.startTime,
-          endTime: sched.endTime,
-          venue: sched.venue,
-          roomId: sched.roomId,
-          actorId: actor.userId as any,
-          actorName: actor.userName,
-          at: new Date(),
+      {
+        $set: {
+          status: 'scheduled',
+          revisionNumber: curRevision,
+          publishedBy: actor.userId ? new Types.ObjectId(actor.userId) : undefined,
+          publishedAt: new Date(),
+        },
+        $unset: { revisionLock: 1 },
+        $push: {
+          revisionHistory: {
+            revision: curRevision,
+            action: 'published',
+            date: sched.date,
+            startTime: sched.startTime,
+            endTime: sched.endTime,
+            venue: sched.venue,
+            roomId: sched.roomId,
+            actorId: actor.userId as any,
+            actorName: actor.userName,
+            at: new Date(),
+          },
         },
       },
-    },
-    { new: true },
-  );
-
-  if (!published) {
-    await releaseDayReservationSlot(collegeId, dateKey, sched._id as Types.ObjectId);
-    throw new AppError(409, 'Schedule state changed concurrently');
+      { new: true },
+    );
+    if (!published) {
+      await releaseDayReservationSlot(collegeId, dateKey, sched._id as Types.ObjectId, claimToken).catch(() => undefined);
+      throw new AppError(409, 'Schedule state changed concurrently');
+    }
+  } catch (err) {
+    if (acquired) {
+      await releaseDayReservationSlot(collegeId, dateKey, sched._id as Types.ObjectId, claimToken).catch(() => undefined);
+    }
+    await releaseScheduleRevisionLock(collegeId, scheduleId, claimToken);
+    throw err;
   }
 
   await createAuditLog({
@@ -639,60 +706,94 @@ export async function revisePublishedTimetable(
   const oldDateKey = toDateKey(sched.date);
   const newDateKey = toDateKey(nextDate);
 
-  // If published, update authoritative reservation FIRST
-  if (sched.status === 'scheduled') {
-    const studentIds = await resolveSessionCourseStudents(collegeId, sched.examSessionId as any, sched.courseId as any);
-    const entry: ITimetableReservationEntry = {
-      examScheduleId: sched._id as Types.ObjectId,
-      examSessionId: sched.examSessionId as unknown as Types.ObjectId,
-      courseId: sched.courseId as unknown as Types.ObjectId,
-      roomId: nextRoomId ? new Types.ObjectId(nextRoomId) : undefined,
-      facultyIds: nextInvigs.map((id) => new Types.ObjectId(id)),
-      studentIds,
-      startTime: nextStart,
-      endTime: nextEnd,
-      scheduleGroup: input.scheduleGroup ?? sched.scheduleGroup,
-      status: 'published',
-    };
-    await acquireDayReservationSlot(collegeId, newDateKey, entry);
-    if (oldDateKey !== newDateKey) {
-      await releaseDayReservationSlot(collegeId, oldDateKey, sched._id as Types.ObjectId);
-    }
-  }
+  const curRevision = sched.revisionNumber ?? 1;
+  const nextRevision = curRevision + 1;
+  const claimToken = new Types.ObjectId().toString();
+  await acquireScheduleRevisionLock(collegeId, scheduleId, [sched.status], sched.revisionNumber, claimToken);
 
-  const nextRevision = (sched.revisionNumber ?? 1) + 1;
-  const updated = await ExamSchedule.findOneAndUpdate(
-    { _id: scheduleId, collegeId, status: sched.status, revisionNumber: sched.revisionNumber ?? 1 },
-    {
-      $set: {
-        date: nextDate,
+  let updated: typeof sched | null = null;
+  let acquiredNew = false;
+  try {
+    if (sched.status === 'scheduled') {
+      const studentIds = await resolveSessionCourseStudents(collegeId, sched.examSessionId as any, sched.courseId as any);
+      const pendingEntry: ITimetableReservationEntry = {
+        examScheduleId: sched._id as Types.ObjectId,
+        examSessionId: sched.examSessionId as unknown as Types.ObjectId,
+        courseId: sched.courseId as unknown as Types.ObjectId,
+        roomId: nextRoomId ? new Types.ObjectId(nextRoomId) : undefined,
+        facultyIds: nextInvigs.map((id) => new Types.ObjectId(id)),
+        studentIds,
         startTime: nextStart,
         endTime: nextEnd,
-        roomId: nextRoomId || undefined,
-        venue: nextVenue,
-        invigilatorIds: nextInvigs,
         scheduleGroup: input.scheduleGroup ?? sched.scheduleGroup,
-        revisionNumber: nextRevision,
+        status: 'published',
+        claimToken,
+      };
+      await acquireDayReservationSlot(collegeId, newDateKey, pendingEntry);
+      acquiredNew = true;
+
+      if (oldDateKey !== newDateKey) {
+        try {
+          await releaseDayReservationSlot(collegeId, oldDateKey, sched._id as Types.ObjectId);
+        } catch (relErr) {
+          await releaseDayReservationSlot(collegeId, newDateKey, sched._id as Types.ObjectId, claimToken).catch(() => undefined);
+          acquiredNew = false;
+          throw relErr;
+        }
+      }
+    }
+
+    updated = await ExamSchedule.findOneAndUpdate(
+      {
+        _id: scheduleId,
+        collegeId,
+        status: sched.status,
+        'revisionLock.token': claimToken,
+        ...(sched.revisionNumber !== undefined ? { revisionNumber: curRevision } : {}),
       },
-      $push: {
-        revisionHistory: {
-          revision: nextRevision,
-          action: 'revised',
+      {
+        $set: {
           date: nextDate,
           startTime: nextStart,
           endTime: nextEnd,
+          roomId: nextRoomId || undefined,
           venue: nextVenue,
-          roomId: nextRoomId as any,
-          reason: input.reason,
-          actorId: actor.userId as any,
-          actorName: actor.userName,
-          at: new Date(),
+          invigilatorIds: nextInvigs,
+          scheduleGroup: input.scheduleGroup ?? sched.scheduleGroup,
+          revisionNumber: nextRevision,
+        },
+        $unset: { revisionLock: 1 },
+        $push: {
+          revisionHistory: {
+            revision: nextRevision,
+            action: 'revised',
+            date: nextDate,
+            startTime: nextStart,
+            endTime: nextEnd,
+            venue: nextVenue,
+            roomId: nextRoomId as any,
+            reason: input.reason,
+            actorId: actor.userId as any,
+            actorName: actor.userName,
+            at: new Date(),
+          },
         },
       },
-    },
-    { new: true },
-  );
-  if (!updated) throw new AppError(409, 'Schedule changed concurrently; retry revision');
+      { new: true },
+    );
+    if (!updated) {
+      if (acquiredNew) {
+        await releaseDayReservationSlot(collegeId, newDateKey, sched._id as Types.ObjectId, claimToken).catch(() => undefined);
+      }
+      throw new AppError(409, 'Schedule changed concurrently; retry revision');
+    }
+  } catch (err) {
+    if (acquiredNew && oldDateKey !== newDateKey) {
+      await releaseDayReservationSlot(collegeId, newDateKey, sched._id as Types.ObjectId, claimToken).catch(() => undefined);
+    }
+    await releaseScheduleRevisionLock(collegeId, scheduleId, claimToken);
+    throw err;
+  }
 
   if ((input as any).notifyStudents) {
     const course = await Course.findById(sched.courseId).select('code name').lean();
@@ -769,40 +870,53 @@ export async function cancelTimetableSchedule(
 
   const currentRevision = sched.revisionNumber ?? 1;
   const nextRevision = currentRevision + 1;
-  const updated = await ExamSchedule.findOneAndUpdate(
-    {
-      _id: scheduleId,
-      collegeId,
-      status: sched.status,
-      ...(sched.revisionNumber !== undefined ? { revisionNumber: sched.revisionNumber } : {}),
-    },
-    {
-      $set: {
-        status: 'cancelled',
-        cancelledBy: actor.userId ? new Types.ObjectId(actor.userId) : undefined,
-        cancelledAt: new Date(),
-        cancellationReason: reason,
-        revisionNumber: nextRevision,
+  const claimToken = new Types.ObjectId().toString();
+  await acquireScheduleRevisionLock(collegeId, scheduleId, [sched.status], sched.revisionNumber, claimToken);
+
+  let updated: typeof sched | null = null;
+  try {
+    if (sched.status === 'scheduled') {
+      await releaseDayReservationSlot(collegeId, toDateKey(sched.date), sched._id as Types.ObjectId);
+    }
+    updated = await ExamSchedule.findOneAndUpdate(
+      {
+        _id: scheduleId,
+        collegeId,
+        status: sched.status,
+        'revisionLock.token': claimToken,
+        ...(sched.revisionNumber !== undefined ? { revisionNumber: sched.revisionNumber } : {}),
       },
-      $push: {
-        revisionHistory: {
-          revision: nextRevision,
-          action: 'cancelled',
-          reason,
-          actorId: actor.userId as any,
-          actorName: actor.userName,
-          at: new Date(),
+      {
+        $set: {
+          status: 'cancelled',
+          cancelledBy: actor.userId ? new Types.ObjectId(actor.userId) : undefined,
+          cancelledAt: new Date(),
+          cancellationReason: reason,
+          revisionNumber: nextRevision,
+        },
+        $unset: { revisionLock: 1 },
+        $push: {
+          revisionHistory: {
+            revision: nextRevision,
+            action: 'cancelled',
+            reason,
+            actorId: actor.userId as any,
+            actorName: actor.userName,
+            at: new Date(),
+          },
         },
       },
-    },
-    { new: true },
-  );
-  if (!updated) {
-    throw new AppError(409, 'Schedule changed concurrently; retry cancellation');
+      { new: true },
+    );
+    if (!updated) {
+      throw new AppError(409, 'Schedule changed concurrently; retry cancellation');
+    }
+  } catch (err) {
+    await releaseScheduleRevisionLock(collegeId, scheduleId, claimToken);
+    throw err;
   }
 
   if (sched.status === 'scheduled') {
-    await releaseDayReservationSlot(collegeId, toDateKey(sched.date), sched._id as Types.ObjectId);
     if (notifyStudents && sched.examSessionId) {
       const pinned = await loadPinnedSessionPolicy(collegeId, String(sched.examSessionId)).catch(() => null);
       const course = await Course.findOne({ _id: sched.courseId, collegeId }).select('code name').lean();

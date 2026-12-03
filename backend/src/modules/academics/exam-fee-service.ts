@@ -36,6 +36,11 @@ export async function calculateServerFeeForStudent(
       ? (session.examType as ExamFeeKind)
       : 'regular');
 
+  const expectedKind = ['supplementary', 'improvement'].includes(session.examType) ? session.examType : 'regular';
+  if (feeKind !== 'condonation' && feeKind !== expectedKind) {
+    throw new AppError(400, 'Fee kind must match the examination session type');
+  }
+
   const feeConfig = version.feeConfig;
   if (!feeConfig) {
     throw new AppError(409, 'Pinned Examination Policy version has no feeConfig');
@@ -57,6 +62,15 @@ export async function calculateServerFeeForStudent(
   const lines: FeeLineSpec[] = [];
 
   if (feeKind === 'condonation') {
+    const hasApprovedCondonation = await CondonationRequest.exists({
+      collegeId: new Types.ObjectId(collegeId),
+      examSessionId: session._id,
+      studentId: new Types.ObjectId(studentId),
+      status: 'approved',
+    });
+    if (!hasApprovedCondonation) {
+      throw new AppError(400, 'Student has no approved condonation request in this examination session');
+    }
     if (feeConfig.condonationFeeAmount === undefined || feeConfig.condonationFeeAmount === null) {
       throw new AppError(409, 'Pinned policy version does not configure a condonation fee amount');
     }
@@ -154,15 +168,24 @@ export async function calculateServerFeeForStudent(
     }
   }
 
-  const netPayable = zeroChargeAuthorized ? 0 : Math.max(0, grossTotal - approvedWaiverAmount);
+  const netPayablePaise = zeroChargeAuthorized ? 0 : Math.max(0, toPaise(grossTotal) - toPaise(approvedWaiverAmount));
+  const netPayable = netPayablePaise / 100;
 
+  let remainingConcessionPaise = Math.max(0, toPaise(grossTotal) - netPayablePaise);
+  for (const line of lines) {
+    const lineGrossPaise = toPaise(line.grossAmount);
+    const concessionPaise = Math.min(lineGrossPaise, remainingConcessionPaise);
+    line.concessionApplied = concessionPaise / 100;
+    line.netAmount = (lineGrossPaise - concessionPaise) / 100;
+    remainingConcessionPaise -= concessionPaise;
+  }
   return {
     feeKind,
     registrationIds: regs.map((r) => String(r._id)),
     courseCount: regs.length,
     lines,
     grossTotal,
-    concessionApplied: zeroChargeAuthorized ? grossTotal : approvedWaiverAmount,
+    concessionApplied: zeroChargeAuthorized ? grossTotal : toPaise(approvedWaiverAmount) / 100,
     netPayable,
     zeroChargeAuthorized,
   };
@@ -191,20 +214,44 @@ export async function generateOrRecoverExamFeeInvoice(
   actor: { userId?: string; userName: string },
   crashHookStage?: 'after_invoice' | 'after_lines' | 'after_account',
 ) {
-  const breakdown = await calculateServerFeeForStudent(collegeId, studentId, pinned, requestedKind);
   const collegeOid = new Types.ObjectId(collegeId);
   const studentOid = new Types.ObjectId(studentId);
   const sessionOid = pinned.session._id;
-  const idempotencyKey = `${collegeId}:${String(sessionOid)}:${studentId}:${breakdown.feeKind}`;
+  const expectedKind = ['supplementary', 'improvement'].includes(pinned.session.examType)
+    ? (pinned.session.examType as ExamFeeKind)
+    : 'regular';
+  const resolvedKind: ExamFeeKind = requestedKind ?? expectedKind;
+  if (resolvedKind !== 'condonation' && resolvedKind !== expectedKind) {
+    throw new AppError(400, 'Fee kind must match the examination session type');
+  }
+  const idempotencyKey = `${collegeId}:${String(sessionOid)}:${studentId}:${resolvedKind}`;
 
-  // Step 1: Acquire or locate existing active invoice for (student, session, feeKind)
+  // Step 1: Acquire or locate existing active invoice BEFORE calculating from live registrations
   let invoice = await Invoice.findOne({
     collegeId: collegeOid,
     studentId: studentOid,
     examSessionId: sessionOid,
-    examFeeKind: breakdown.feeKind,
+    examFeeKind: resolvedKind,
     isActiveExamInvoice: true,
   });
+
+  if (invoice?.metadata?.pendingExamWaiver) {
+    throw new AppError(409, 'A fee waiver is pending recovery; retry the waiver operation');
+  }
+
+  let breakdown: Awaited<ReturnType<typeof calculateServerFeeForStudent>>;
+  if (invoice && invoice.status !== 'initializing') {
+    breakdown =
+      (invoice.metadata?.billingSnapshot as typeof breakdown | undefined) ??
+      (await calculateServerFeeForStudent(collegeId, studentId, pinned, resolvedKind));
+    return { invoice, created: false, recovered: false, breakdown };
+  }
+
+  if (invoice?.status === 'initializing' && invoice.metadata?.billingSnapshot) {
+    breakdown = invoice.metadata.billingSnapshot as typeof breakdown;
+  } else {
+    breakdown = await calculateServerFeeForStudent(collegeId, studentId, pinned, resolvedKind);
+  }
 
   const dueDate = dueDateInput ? new Date(dueDateInput) : new Date(Date.now() + 14 * 86_400_000);
   let createdNew = false;
@@ -234,6 +281,7 @@ export async function generateOrRecoverExamFeeInvoice(
           examSessionCode: pinned.session.code,
           examPolicyVersion: pinned.version.version,
           feeKind: breakdown.feeKind,
+          billingSnapshot: breakdown,
         },
       });
       createdNew = true;
@@ -254,6 +302,8 @@ export async function generateOrRecoverExamFeeInvoice(
 
   if (!invoice) throw new AppError(500, 'Failed to allocate exam fee invoice');
 
+  if (invoice.metadata?.pendingExamWaiver) throw new AppError(409, 'A fee waiver is pending recovery; retry the waiver operation');
+
   // If invoice already finished initializing & is active/paid, return idempotently without re-charging
   if (invoice.status !== 'initializing') {
     return { invoice, created: false, recovered: false, breakdown };
@@ -263,39 +313,29 @@ export async function generateOrRecoverExamFeeInvoice(
     throw new Error('Injected crash after_invoice for recovery test');
   }
 
-  // Step 2: Repair / upsert deterministic line items & refresh totals if account hasn't been debited yet
-  if (!createdNew) {
-    const alreadyDebited = await StudentFeeAccount.exists({
-      collegeId: collegeOid,
-      studentId: studentOid,
-      appliedInvoiceIds: invoice._id,
-    });
-    if (!alreadyDebited) {
-      await Invoice.updateOne(
-        { _id: invoice._id, status: 'initializing' },
-        {
-          $set: {
-            items: breakdown.lines.map((l) => ({ description: l.description, amount: l.netAmount })),
-            totalAmount: breakdown.grossTotal,
-            concessionApplied: breakdown.concessionApplied,
-            netPayable: breakdown.netPayable,
-          },
-        },
-      );
-      invoice.totalAmount = breakdown.grossTotal;
-      invoice.concessionApplied = breakdown.concessionApplied;
-      invoice.netPayable = breakdown.netPayable;
+  // Recovery uses the original billing snapshot, even if registrations or waivers changed.
+  // Repricing is a separate authorized workflow; it must never rewrite an already posted debit.
+  const frozen = invoice.metadata?.billingSnapshot as typeof breakdown | undefined;
+  if (frozen) {
+    breakdown = frozen;
+  } else {
+    const existingLines = await InvoiceLineItem.find({ collegeId: collegeOid, invoiceId: invoice._id }).lean();
+    if (
+      !existingLines.length ||
+      existingLines.some((line) => !line.deterministicKey) ||
+      toPaise(existingLines.reduce((sum, line) => sum + Number(line.netAmount), 0)) !== toPaise(invoice.netPayable ?? invoice.totalAmount)
+    ) {
+      throw new AppError(409, 'Legacy initializing invoice requires billing reconciliation before recovery');
     }
-    await InvoiceLineItem.deleteMany({
-      collegeId: collegeOid,
-      invoiceId: invoice._id,
-      deterministicKey: { $nin: breakdown.lines.map((l) => l.deterministicKey) },
-    });
+    breakdown = { ...breakdown, grossTotal: invoice.totalAmount,
+      concessionApplied: Number(invoice.concessionApplied ?? 0), netPayable: Number(invoice.netPayable ?? invoice.totalAmount),
+      lines: existingLines.map(line => ({ deterministicKey: line.deterministicKey!, description: line.description,
+        grossAmount: line.grossAmount, concessionApplied: line.concessionApplied, netAmount: line.netAmount })) };
   }
 
   for (const line of breakdown.lines) {
     await InvoiceLineItem.findOneAndUpdate(
-      { collegeId: collegeOid, invoiceId: invoice._id, deterministicKey: line.deterministicKey },
+      { collegeId: collegeOid, invoiceId: invoice._id, deterministicKey: line.deterministicKey, examWaiverVersion: { $exists: false } },
       {
         $set: {
           description: line.description,
@@ -351,14 +391,14 @@ export async function generateOrRecoverExamFeeInvoice(
     throw new Error('Injected crash after_account for recovery test');
   }
 
-  // Step 4: Activate payable invoice & link source registrations/condonation
+  // Step 4: Activate payable invoice & link source registrations/condonation (fenced against concurrent pendingExamWaiver)
   const finalStatus = netDebit === 0 ? 'paid' : 'generated';
   const activated = await Invoice.findOneAndUpdate(
-    { _id: invoice._id, collegeId: collegeOid, status: 'initializing' },
+    { _id: invoice._id, collegeId: collegeOid, status: 'initializing', 'metadata.pendingExamWaiver': { $exists: false } },
     { $set: { status: finalStatus, issuedDate: new Date() } },
     { new: true },
   );
-  const finalInvoice = activated ?? (await Invoice.findById(invoice._id)) ?? invoice;
+  const finalInvoice = activated ?? (await Invoice.findOne({ _id: invoice._id, collegeId: collegeOid })) ?? invoice;
 
   if (breakdown.feeKind === 'condonation') {
     await CondonationRequest.updateMany(
@@ -622,6 +662,39 @@ export async function reconcileSessionPayments(
   };
 }
 
+interface PendingExamWaiver {
+  key: string; version: number; target: number; delta: number; status: string;
+  lines: Array<{ id: string; concessionApplied: number; netAmount: number; status: string }>;
+}
+
+/** Resume the durable waiver journal; account and line projections are retry-safe. */
+async function finishPendingExamWaiver(collegeId: string, invoiceId: unknown) {
+  const invoice = await Invoice.findOne({ _id: invoiceId, collegeId });
+  const op = invoice?.metadata?.pendingExamWaiver as PendingExamWaiver | undefined;
+  if (!invoice || !op) return;
+  for (const line of op.lines) {
+    await InvoiceLineItem.updateOne({ _id: line.id, collegeId, invoiceId,
+      $or: [{ examWaiverVersion: { $exists: false } }, { examWaiverVersion: { $lt: op.version } }] },
+      { $set: { concessionApplied: line.concessionApplied, netAmount: line.netAmount, status: line.status, examWaiverVersion: op.version } });
+  }
+  const collegeOid = new Types.ObjectId(collegeId);
+  await StudentFeeAccount.updateOne(
+    { collegeId: collegeOid, studentId: invoice.studentId },
+    { $setOnInsert: { collegeId: collegeOid, studentId: invoice.studentId, totalDue: 0, totalPaid: 0, totalWaived: 0, totalRefunded: 0, balance: 0, appliedInvoiceIds: [], appliedWaiverKeys: [] } },
+    { upsert: true },
+  ).catch((err: any) => {
+    if (err?.code !== 11000) throw err;
+  });
+  const account = await StudentFeeAccount.findOneAndUpdate(
+    { collegeId, studentId: invoice.studentId, appliedWaiverKeys: { $ne: op.key } },
+    { $inc: { totalWaived: op.delta, balance: -op.delta }, $addToSet: { appliedWaiverKeys: op.key } }, { new: true });
+  if (!account && !await StudentFeeAccount.exists({ collegeId, studentId: invoice.studentId, appliedWaiverKeys: op.key })) {
+    throw new AppError(409, 'Exam fee account missing; waiver recovery remains pending');
+  }
+  await Invoice.updateOne({ _id: invoiceId, collegeId, 'metadata.pendingExamWaiver.key': op.key },
+    { $set: { status: op.status, 'metadata.syncedConcessionApplied': op.target }, $unset: { 'metadata.pendingExamWaiver': '' } });
+}
+
 export async function applySessionFeeWaiver(
   collegeId: string,
   input: {
@@ -636,10 +709,16 @@ export async function applySessionFeeWaiver(
   actor: { userId?: string; userName: string },
   scope?: AuthScope,
 ) {
+  if (!Types.ObjectId.isValid(input.studentId)) {
+    throw new AppError(400, 'Invalid studentId');
+  }
   const pinned = await loadPinnedSessionPolicy(collegeId, input.examSessionId);
   if (scope?.departmentOnly && (!scope.departmentId || (pinned.session.departmentIds?.length && !pinned.session.departmentIds.some((d) => String(d) === scope.departmentId)))) {
     throw new AppError(403, 'Examination session is scoped to other departments');
   }
+  const pending = await Invoice.findOne({ collegeId, studentId: input.studentId, examSessionId: pinned.session._id,
+    'metadata.pendingExamWaiver': { $exists: true } }).select('_id').lean();
+  if (pending) await finishPendingExamWaiver(collegeId, pending._id);
   const breakdown = await calculateServerFeeForStudent(collegeId, input.studentId, pinned);
   if (!pinned.version.feeConfig?.waiverSupported && breakdown.grossTotal > 0) {
     throw new AppError(409, 'Pinned Examination Policy version does not permit fee waivers or exemptions');
@@ -650,7 +729,7 @@ export async function applySessionFeeWaiver(
     collegeId,
     studentId: input.studentId,
     examSessionId: pinned.session._id,
-    examFeeKind: { $ne: 'condonation' },
+    examFeeKind: breakdown.feeKind,
     isActiveExamInvoice: true,
     status: 'initializing',
   }).lean();
@@ -666,7 +745,7 @@ export async function applySessionFeeWaiver(
     collegeId,
     studentId: input.studentId,
     examSessionId: pinned.session._id,
-    examFeeKind: { $ne: 'condonation' },
+    examFeeKind: breakdown.feeKind,
     isActiveExamInvoice: true,
     status: { $nin: ['initializing', 'cancelled', 'written_off'] },
   });
@@ -702,18 +781,29 @@ export async function applySessionFeeWaiver(
     const preEv = await evaluateStudentSessionFeeEvidence(collegeId, input.studentId, String(pinned.session._id));
     const paidPaise = preEv.invoiceSummary?.paidPaise ?? 0;
 
-    // Step 1: Compute updated InvoiceLineItem projections & CAS claim on Invoice
+    // Step 1: Compute updated InvoiceLineItem projections & CAS claim on Invoice (paise-exact headroom redistribution)
     const lineDocs = await InvoiceLineItem.find({ collegeId, invoiceId: activeInv._id, status: { $ne: 'cancelled' } });
     const nextItems: Array<{ description: string; amount: number }> = [];
     const lineUpdates: Array<{ id: unknown; concessionApplied: number; netAmount: number; status: 'active' | 'waived' | 'adjusted' }> = [];
-    let remainingPaise = toPaise(appliedWaiver);
+    const capPaiseList = lineDocs.map((li) => Math.max(0, toPaise(li.grossAmount) - toPaise(li.scholarshipAllocated)));
+    const totalWaivePaise = toPaise(appliedWaiver);
+    const maxWaivablePaise = toPaise(maxWaivable);
+    const sharePaiseList = capPaiseList.map((cap) =>
+      maxWaivablePaise > 0 ? Math.min(cap, Math.floor((cap * totalWaivePaise) / maxWaivablePaise)) : 0,
+    );
+    let leftoverPaise = Math.max(0, totalWaivePaise - sharePaiseList.reduce((sum, p) => sum + p, 0));
+    for (let idx = lineDocs.length - 1; idx >= 0 && leftoverPaise > 0; idx--) {
+      const headroom = capPaiseList[idx]! - sharePaiseList[idx]!;
+      if (headroom > 0) {
+        const add = Math.min(headroom, leftoverPaise);
+        sharePaiseList[idx] = sharePaiseList[idx]! + add;
+        leftoverPaise -= add;
+      }
+    }
     for (let idx = 0; idx < lineDocs.length; idx++) {
       const li = lineDocs[idx]!;
-      const lineCapPaise = Math.max(0, toPaise(li.grossAmount) - toPaise(li.scholarshipAllocated));
-      const sharePaise = idx === lineDocs.length - 1
-        ? Math.min(lineCapPaise, remainingPaise)
-        : Math.min(lineCapPaise, remainingPaise, toPaise(maxWaivable) > 0 ? Math.floor((lineCapPaise * toPaise(appliedWaiver)) / toPaise(maxWaivable)) : 0);
-      remainingPaise = Math.max(0, remainingPaise - sharePaise);
+      const lineCapPaise = capPaiseList[idx]!;
+      const sharePaise = sharePaiseList[idx]!;
       const netAmount = Math.max(0, lineCapPaise - sharePaise) / 100;
       const status = netAmount === 0 && appliedWaiver > 0 ? 'waived' : appliedWaiver > 0 ? 'adjusted' : 'active';
       lineUpdates.push({ id: li._id, concessionApplied: sharePaise / 100, netAmount, status });
@@ -729,6 +819,11 @@ export async function applySessionFeeWaiver(
             ? 'generated'
             : activeInv.status;
 
+    const pendingOperation: PendingExamWaiver = {
+      key: `waiver:${String(activeInv._id)}:${new Types.ObjectId()}`, version: activeInv.__v + 1,
+      target: appliedWaiver, delta: (toPaise(appliedWaiver) - toPaise(prevSynced)) / 100,
+      status: nextStatus, lines: lineUpdates.map(line => ({ ...line, id: String(line.id) })),
+    };
     const claimedInv = await Invoice.findOneAndUpdate(
       {
         _id: activeInv._id,
@@ -736,13 +831,15 @@ export async function applySessionFeeWaiver(
         isActiveExamInvoice: true,
         status: { $nin: ['initializing', 'cancelled', 'written_off'] },
         __v: activeInv.__v,
+        'metadata.pendingExamWaiver': { $exists: false },
       },
       {
         $set: {
           ...(nextItems.length > 0 ? { items: nextItems } : {}),
           concessionApplied: appliedWaiver,
           netPayable: newNet,
-          status: nextStatus,
+          status: 'initializing',
+          'metadata.pendingExamWaiver': pendingOperation,
           'metadata.syncedConcessionApplied': prevSynced,
         },
         $inc: { __v: 1 },
@@ -753,32 +850,7 @@ export async function applySessionFeeWaiver(
       throw new AppError(409, 'Exam invoice changed concurrently; retry applying fee waiver');
     }
 
-    for (const lu of lineUpdates) {
-      await InvoiceLineItem.updateOne(
-        { _id: lu.id, collegeId, invoiceId: activeInv._id },
-        { $set: { concessionApplied: lu.concessionApplied, netAmount: lu.netAmount, status: lu.status } },
-      );
-    }
-
-    // Step 2: Update StudentFeeAccount once per winning CAS claim (nonce key)
-    const deltaPaise = toPaise(appliedWaiver) - toPaise(prevSynced);
-    if (deltaPaise !== 0) {
-      const deltaRupees = deltaPaise / 100;
-      const waiverOpKey = `waiver:${String(activeInv._id)}:${new Types.ObjectId().toString()}`;
-      await StudentFeeAccount.updateOne(
-        { collegeId, studentId: input.studentId, appliedWaiverKeys: { $ne: waiverOpKey } },
-        {
-          $inc: { totalWaived: deltaRupees, balance: -deltaRupees },
-          $addToSet: { appliedWaiverKeys: waiverOpKey },
-        },
-      );
-    }
-    if (toPaise(prevSynced) !== toPaise(appliedWaiver)) {
-      await Invoice.updateOne(
-        { _id: activeInv._id, collegeId },
-        { $set: { 'metadata.syncedConcessionApplied': appliedWaiver } },
-      );
-    }
+    await finishPendingExamWaiver(collegeId, activeInv._id);
   }
 
   await ExamRegistration.updateMany(

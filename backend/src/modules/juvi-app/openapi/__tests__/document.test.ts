@@ -142,6 +142,6 @@ describe('mobile OpenAPI document', () => {
   it('matches the committed mobile/api/openapi.json (run npm run openapi:mobile -w backend if this fails)', () => {
     const file = resolve(__dirname, '../../../../../../mobile/api/openapi.json');
     expect(existsSync(file)).toBe(true);
-    expect(readFileSync(file, 'utf8')).toBe(stableStringify(doc) + '\n');
+    expect(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).toBe(stableStringify(doc) + '\n');
   });
 });

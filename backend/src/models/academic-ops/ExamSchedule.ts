@@ -28,6 +28,10 @@ export interface IExamSchedule extends Document {
   scheduleGroup?: string;
   status: string;
   revisionNumber: number;
+  revisionLock?: {
+    token: string;
+    at: Date;
+  };
   approvedBy?: Schema.Types.ObjectId;
   approvedAt?: Date;
   publishedBy?: Schema.Types.ObjectId;
@@ -72,6 +76,10 @@ const schema = new Schema<IExamSchedule>({
   scheduleGroup: { type: String, trim: true },
   status: { type: String, enum: ['draft', 'approved', 'scheduled', 'conducted', 'cancelled'], default: 'scheduled' },
   revisionNumber: { type: Number, default: 1, min: 1 },
+  revisionLock: {
+    token: String,
+    at: Date,
+  },
   approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   approvedAt: Date,
   publishedBy: { type: Schema.Types.ObjectId, ref: 'User' },

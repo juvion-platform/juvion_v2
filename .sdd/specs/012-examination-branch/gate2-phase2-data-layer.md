@@ -19,3 +19,6 @@
    - `ExamRegistration.ts:141-152` sets `name: 'uniq_college_student_course_session'` matching `TARGET_INDEX_NAME` in `migrate-exam-attempts.ts`, and `migrate-exam-attempts.ts --apply` replaced the legacy auto-named index cleanly on local `juvion_v2`.
 5. **Audit & Notification Hygiene (Low #2 & Low #5 Fixed)**
    - `transitionSessionRegistration` logs `current.decision.status`; `publishExamNotificationToJuvi` unsets stale `noticeId` when `notice?._id` is null.
+
+## 2026-12-03 Checkpoint Corrective Re-Review (`e81b294d-46e6-424c-9dbf-c7a2953e6753`) — PASS (0 C, 0 H, 0 M)
+- Verified `acquireScheduleRevisionLock` (`30s` TTL) + `claimToken`-scoped reservation cleanup, `after_account` frozen `billingSnapshot` recovery even after registration updates, `pendingExamWaiver` + `appliedWaiverKeys` + `examWaiverVersion` durability, and `StudentFeeAccount` upsert before waiver posting.

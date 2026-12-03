@@ -27,3 +27,6 @@
 - Policy Version Pinning Immutability: **PASS**
 - Frontend API Contract & Permission Alignment: **PASS**
 - Phase 3 Non-Leakage: **PASS**
+
+## 2026-12-03 Checkpoint Corrective Re-Review (`d77e19fe-d9ad-43fa-8a06-5ab93a0a2b54`) — PASS (0 C, 0 H, 0 M, 0 L)
+- Verified `revisionLock` + `claimToken` lease fencing across `publishTimetableSchedule`, `revisePublishedTimetable`, and `cancelTimetableSchedule` (monotonic `revisionNumber`, no dirty read or cancel/publish orphan leak), approved `CondonationRequest` check in `calculateServerFeeForStudent`, paise-exact pro-rata waiver headroom redistribution in `applySessionFeeWaiver`, and `StudentFeeAccount` upsert in `finishPendingExamWaiver`.

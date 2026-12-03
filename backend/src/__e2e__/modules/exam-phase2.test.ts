@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { InvoiceLineItem } from '../../models/finance/InvoiceLineItem';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Types } from 'mongoose';
 import { getTestApp, cleanupTestApp } from '../setup/test-app';
 import { seedBase, BaseFixtures } from '../setup/seed-base';
@@ -17,15 +18,15 @@ import { ExamRegistration, ExamAttemptCounter } from '../../models/academic-ops/
 import { ExamSchedule } from '../../models/academic-ops/ExamSchedule';
 import { Backlog } from '../../models/academic-ops/Backlog';
 import { Notice } from '../../models/juvi/Notice';
+import { ExamTimetableReservation } from '../../models/academic-ops/ExamTimetableReservation';
 import { Invoice } from '../../models/finance/Invoice';
-import { InvoiceLineItem } from '../../models/finance/InvoiceLineItem';
 import { StudentFeeAccount } from '../../models/finance/StudentFeeAccount';
 import { Payment } from '../../models/finance/Payment';
 import { PaymentTransaction } from '../../models/finance/PaymentTransaction';
 import { FinancialHold } from '../../models/finance/FinancialHold';
 import { invalidatePolicies } from '../../shared/rbac/cache';
 import { loadPinnedSessionPolicy } from '../../modules/academics/exam-policy-pin';
-import { generateOrRecoverExamFeeInvoice } from '../../modules/academics/exam-fee-service';
+import { generateOrRecoverExamFeeInvoice, applySessionFeeWaiver } from '../../modules/academics/exam-fee-service';
 
 let api: TestApi;
 let fx: BaseFixtures;
@@ -384,6 +385,7 @@ describe('012 Phase 2 â€” Notifications, Registration, Eligibility, Server 
 
     // 4. Staged crash recovery + Server-Calculated Fee Invoice + Finance payment reconciliation
     const pinned = await loadPinnedSessionPolicy(fx.collegeId, sessionId);
+    await expect(generateOrRecoverExamFeeInvoice(fx.collegeId, cseStudent1Id, pinned, 'improvement', undefined, { userName: 'wrong-kind-test' })).rejects.toThrow('Fee kind must match');
     // Simulate interrupted crash after_lines -> Invoice stays initializing and StudentFeeAccount not double-charged on recovery
     await expect(
       generateOrRecoverExamFeeInvoice(fx.collegeId, cseStudent1Id, pinned, 'regular', undefined, { userName: 'crash-test' }, 'after_lines'),
@@ -593,7 +595,10 @@ describe('012 Phase 2 â€” Notifications, Registration, Eligibility, Server 
 
     // Principal approves & publishes d1
     expect((await api.as(t.principal!).post(`/api/academics/exams/timetables/${d1.body._id}/approve`).send({})).status).toBe(200);
-    expect((await api.as(t.principal!).post(`/api/academics/exams/timetables/${d1.body._id}/publish`).send({})).status).toBe(200);
+    const publications = await Promise.all([1, 2].map(() => api.as(t.principal!).post(`/api/academics/exams/timetables/${d1.body._id}/publish`).send({})));
+    expect(publications.map(response => response.status).sort((a, b) => a - b)).toEqual([200, 409]);
+    const reservation = await ExamTimetableReservation.findOne({ collegeId: fx.collegeId, dateKey: examDate1.slice(0, 10) }).lean();
+    expect(reservation?.entries.some(entry => String(entry.examScheduleId) === d1.body._id)).toBe(true);
 
     // Self-scoped student sees only published ('scheduled'), not draft d2
     const stuTt = await api.as(student1Token).get(`/api/academics/exams/timetables?examSessionId=${sessionId}`);
@@ -613,6 +618,37 @@ describe('012 Phase 2 â€” Notifications, Registration, Eligibility, Server 
     });
     expect(revRes.status).toBe(200);
     expect(revRes.body.revisionNumber).toBe(2);
+
+    // Concurrent published revisions moving dates must fence via ExamSchedule CAS so the loser leaves ZERO reservation state
+    const examDate3 = new Date(new Date(sessDoc.body.examStartDate).getTime() + 3 * 86_400_000).toISOString();
+    const examDate4 = new Date(new Date(sessDoc.body.examStartDate).getTime() + 4 * 86_400_000).toISOString();
+    const [raceA, raceB] = await Promise.all([
+      api.as(t.exam!).post(`/api/academics/exams/timetables/${d1.body._id}/revise`).send({
+        date: examDate3,
+        startTime: '14:00',
+        endTime: '17:00',
+        reason: 'Concurrent revision race A',
+        notifyStudents: false,
+      }),
+      api.as(t.exam!).post(`/api/academics/exams/timetables/${d1.body._id}/revise`).send({
+        date: examDate4,
+        startTime: '14:00',
+        endTime: '17:00',
+        reason: 'Concurrent revision race B',
+        notifyStudents: false,
+      }),
+    ]);
+    const raceStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+    expect(raceStatuses).toEqual([200, 409]);
+    const winnerRes = raceA.status === 200 ? raceA : raceB;
+    const loserDateKey = (raceA.status === 200 ? examDate4 : examDate3).slice(0, 10);
+    const winnerDateKey = new Date(winnerRes.body.date).toISOString().slice(0, 10);
+    const winnerReservation = await ExamTimetableReservation.findOne({ collegeId: fx.collegeId, dateKey: winnerDateKey }).lean();
+    const loserReservation = await ExamTimetableReservation.findOne({ collegeId: fx.collegeId, dateKey: loserDateKey }).lean();
+    const oldReservation = await ExamTimetableReservation.findOne({ collegeId: fx.collegeId, dateKey: examDate1.slice(0, 10) }).lean();
+    expect(winnerReservation?.entries.some(e => String(e.examScheduleId) === d1.body._id)).toBe(true);
+    expect(loserReservation?.entries.some(e => String(e.examScheduleId) === d1.body._id) ?? false).toBe(false);
+    expect(oldReservation?.entries.some(e => String(e.examScheduleId) === d1.body._id) ?? false).toBe(false);
 
     // Export PDF and CSV
     const pdfRes = await api.as(t.exam!).get(`/api/academics/exams/timetables/export/pdf?examSessionId=${sessionId}`);
@@ -749,4 +785,97 @@ describe('012 Phase 2 â€” Notifications, Registration, Eligibility, Server 
     });
     expect(hodNotifCross.status).toBe(403);
   }, 300_000);
+  it('recovers the original invoice after a posted debit even when registrations change', async () => {
+    const pinned = await loadPinnedSessionPolicy(fx.collegeId, sessionId);
+    const actor = { userName: 'recovery-regression' };
+    await expect(
+      generateOrRecoverExamFeeInvoice(fx.collegeId, eceStudentId, pinned, 'regular', undefined, actor, 'after_account'),
+    ).rejects.toThrow('Injected crash');
+    const before = await Invoice.findOne({ collegeId: fx.collegeId, studentId: eceStudentId, examSessionId: sessionId }).lean();
+    expect(before?.status).toBe('initializing');
+    const accountBefore = await StudentFeeAccount.findOne({ collegeId: fx.collegeId, studentId: eceStudentId }).lean();
+    await ExamRegistration.updateMany({ collegeId: fx.collegeId, studentId: eceStudentId, examSessionId: sessionId }, { $set: { zeroChargeAuthorized: true } });
+    try {
+      const recovered = await generateOrRecoverExamFeeInvoice(fx.collegeId, eceStudentId, pinned, 'regular', undefined, actor);
+      expect(recovered.invoice.netPayable).toBe(before!.netPayable);
+      expect(recovered.invoice.status).toBe('generated');
+      const lines = await InvoiceLineItem.find({ collegeId: fx.collegeId, invoiceId: before!._id }).lean();
+      expect(lines.reduce((sum, line) => sum + line.netAmount, 0)).toBe(before!.netPayable);
+      const after = await StudentFeeAccount.findOne({ collegeId: fx.collegeId, studentId: eceStudentId }).lean();
+      expect(after!.balance).toBe(accountBefore!.balance);
+    } finally {
+      await ExamRegistration.updateMany({ collegeId: fx.collegeId, studentId: eceStudentId, examSessionId: sessionId }, { $unset: { zeroChargeAuthorized: '' } });
+    }
+  });
+
+  it('retries a waiver after account posting without applying the concession twice', async () => {
+    const pinned = await loadPinnedSessionPolicy(fx.collegeId, sessionId);
+    await generateOrRecoverExamFeeInvoice(fx.collegeId, eceStudentId, pinned, 'regular', undefined, { userName: 'waiver-setup' });
+    const input = { examSessionId: sessionId, studentId: eceStudentId, waiverAmount: 100, reason: 'Crash recovery regression' };
+    const actor = { userName: 'waiver-recovery' };
+    const before = await StudentFeeAccount.findOne({ collegeId: fx.collegeId, studentId: eceStudentId }).lean();
+    const original = Invoice.updateOne.bind(Invoice);
+    const fault = vi.spyOn(Invoice, 'updateOne').mockImplementation(((filter: any, ...args: any[]) => {
+      if (filter['metadata.pendingExamWaiver.key']) throw new Error('injected after waiver account posting');
+      return (original as any)(filter, ...args);
+    }) as any);
+    try {
+      await expect(applySessionFeeWaiver(fx.collegeId, input, actor)).rejects.toThrow('injected after waiver');
+    } finally { fault.mockRestore(); }
+    await applySessionFeeWaiver(fx.collegeId, input, actor);
+    const after = await StudentFeeAccount.findOne({ collegeId: fx.collegeId, studentId: eceStudentId }).lean();
+    expect(after!.totalWaived - before!.totalWaived).toBe(100);
+    expect(before!.balance - after!.balance).toBe(100);
+    const invoice = await Invoice.findOne({ collegeId: fx.collegeId, studentId: eceStudentId, examSessionId: sessionId }).lean();
+    expect(invoice!.metadata?.pendingExamWaiver).toBeUndefined();
+    expect(invoice!.status).not.toBe('initializing');
+  });
+
+  it('rejects unapproved condonation invoice and settles waivers on zero-net-debit invoices cleanly', async () => {
+    const pinned = await loadPinnedSessionPolicy(fx.collegeId, sessionId);
+    // 1. Unapproved condonation cannot generate an invoice
+    await expect(
+      generateOrRecoverExamFeeInvoice(fx.collegeId, eceStudentId, pinned, 'condonation', undefined, { userName: 'cond-unapproved' }),
+    ).rejects.toThrow('no approved condonation request');
+
+    // 2. Zero-net-debit invoice (no prior StudentFeeAccount) + subsequent waiver reduction succeeds cleanly
+    const sZero = await createTestStudent(fx.collegeId, {
+      branchId: String(fx.cseBranch._id),
+      programmeId: String(fx.btech._id),
+      batchId: String(fx.batch._id),
+    });
+    const zeroStudentId = String(sZero.student._id);
+    await Student.updateOne({ _id: zeroStudentId }, { $set: { regulationId: fx.regulation._id } });
+    await ExamRegistration.create({
+      collegeId: fx.collegeId,
+      examSessionId: sessionId,
+      semesterId: fx.sem1._id,
+      studentId: zeroStudentId,
+      courseOfferingId: off1Id,
+      courseId: course1Id,
+      examType: 'regular',
+      attemptNumber: 1,
+      isBacklogAttempt: false,
+      status: 'registered',
+      eligibilityStatus: 'eligible',
+      zeroChargeAuthorized: true,
+    });
+    const zeroGen = await generateOrRecoverExamFeeInvoice(fx.collegeId, zeroStudentId, pinned, 'regular', undefined, { userName: 'zero-setup' });
+    expect(zeroGen.invoice.status).toBe('paid');
+    expect(await StudentFeeAccount.exists({ collegeId: fx.collegeId, studentId: zeroStudentId })).toBeNull();
+
+    const reduced = await applySessionFeeWaiver(fx.collegeId, {
+      examSessionId: sessionId,
+      studentId: zeroStudentId,
+      waiverAmount: 200,
+      reason: 'Reduce full exemption to partial ₹200 waiver',
+    }, { userName: 'zero-reduce' });
+    const reducedInv = await Invoice.findById(reduced.invoiceId).lean();
+    expect(reducedInv?.status).toBe('generated');
+    expect(reducedInv?.netPayable).toBe(800);
+    const createdAcct = await StudentFeeAccount.findOne({ collegeId: fx.collegeId, studentId: zeroStudentId }).lean();
+    expect(createdAcct).not.toBeNull();
+    expect(reducedInv?.metadata?.pendingExamWaiver).toBeUndefined();
+  });
+
 });

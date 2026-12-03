@@ -19,6 +19,7 @@ export interface IInvoiceLineItem extends Document {
    */
   sourcePinId?: Schema.Types.ObjectId;
   deterministicKey?: string;
+  examWaiverVersion?: number;
 }
 
 const schema = new Schema<IInvoiceLineItem>({
@@ -33,6 +34,7 @@ const schema = new Schema<IInvoiceLineItem>({
   status: { type: String, enum: ['active', 'adjusted', 'waived', 'cancelled'], required: true, default: 'active' },
   sourcePinId: { type: Schema.Types.ObjectId },
   deterministicKey: { type: String },
+  examWaiverVersion: { type: Number },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, invoiceId: 1 });

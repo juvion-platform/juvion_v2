@@ -11,6 +11,7 @@ export interface ITimetableReservationEntry {
   endTime: string;
   scheduleGroup?: string;
   status: 'reserved' | 'published';
+  claimToken?: string;
 }
 
 export interface IExamTimetableReservation extends Document {
@@ -32,6 +33,7 @@ const entrySchema = new Schema<ITimetableReservationEntry>(
     endTime: { type: String, required: true },
     scheduleGroup: { type: String },
     status: { type: String, enum: ['reserved', 'published'], default: 'reserved' },
+    claimToken: { type: String },
   },
   { _id: false },
 );
