@@ -599,22 +599,43 @@ export async function bulkEnterExternalMarks(
   const skippedLocked: string[] = [];
   for (const m of data.marks) {
     if (locked.has(String(m.studentId))) { skippedLocked.push(String(m.studentId)); continue; }
+    const markLocked = await ExternalMark.exists({
+      collegeId,
+      studentId: m.studentId,
+      courseId: schedule.courseId,
+      semesterId: schedule.semesterId,
+      examType: schedule.examType,
+      locked: true,
+    });
+    if (markLocked) { skippedLocked.push(String(m.studentId)); continue; }
     const result = m.marksObtained >= 100 * 0.4 ? 'pass' : 'fail';
-    await ExternalMark.findOneAndUpdate(
-      { collegeId, studentId: m.studentId, courseId: schedule.courseId, semesterId: schedule.semesterId, examType: schedule.examType },
-      {
-        collegeId,
-        studentId: m.studentId,
-        courseId: schedule.courseId,
-        semesterId: schedule.semesterId,
-        examType: schedule.examType,
-        maxMarks: 100,
-        marksObtained: m.marksObtained,
-        result,
-        enteredBy: actorUserId,
-      },
-      { upsert: true, new: true },
-    );
+    try {
+      await ExternalMark.findOneAndUpdate(
+        { collegeId, studentId: m.studentId, courseId: schedule.courseId, semesterId: schedule.semesterId, examType: schedule.examType, locked: { $ne: true } },
+        {
+          $set: {
+            collegeId,
+            studentId: m.studentId,
+            courseId: schedule.courseId,
+            semesterId: schedule.semesterId,
+            examType: schedule.examType,
+            maxMarks: 100,
+            marksObtained: m.marksObtained,
+            result,
+            enteredBy: actorUserId,
+            verificationStatus: 'submitted',
+          },
+          $unset: { verifiedBy: 1, verifiedAt: 1, validatedBy: 1, validatedAt: 1, moderatedMarks: 1, graceMarks: 1, moderationReason: 1 },
+        },
+        { upsert: true, new: true },
+      );
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        skippedLocked.push(String(m.studentId));
+        continue;
+      }
+      throw err;
+    }
     created.push(m.studentId);
   }
 

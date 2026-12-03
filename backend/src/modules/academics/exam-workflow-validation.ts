@@ -466,4 +466,175 @@ export const decideAccommodationSchema = z
   })
   .strict();
 
+// ═══ Phase 4 Schemas: Confidential Question Papers, Evaluation & Marks ═══
+
+export const createQuestionPaperVaultSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    courseId: objectIdSchema,
+    semesterId: optionalObjectId,
+    questionPaperSchemaId: optionalObjectId,
+    title: z.string().trim().min(3).max(200),
+    setCode: z.string().trim().min(1).max(16).default('A'),
+    maxMarks: z.number().min(1).max(1000).optional(),
+    durationMinutes: z.number().int().min(15).max(480).optional(),
+    setterEvaluatorId: optionalObjectId,
+    setterFacultyId: optionalObjectId,
+    setterUserId: optionalObjectId,
+    setterName: z.string().trim().max(120).optional(),
+    scrutinyReviewerUserId: optionalObjectId,
+    scrutinyReviewerFacultyId: optionalObjectId,
+    scrutinyReviewerName: z.string().trim().max(120).optional(),
+    confidentialNotes: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+export const qpRemarksSchema = z
+  .object({
+    remarks: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+export const scrutinizeQuestionPaperSchema = z
+  .object({
+    decision: z.enum(['approve', 'request_changes']),
+    remarks: z.string().trim().min(3, 'Scrutiny remarks required').max(1000),
+  })
+  .strict();
+
+export const moderateQuestionPaperSchema = z
+  .object({
+    remarks: z.string().trim().min(3, 'Moderation remarks required').max(1000),
+  })
+  .strict();
+
+const validIsoDate = z.string().trim().refine((v) => !Number.isNaN(Date.parse(v)), { message: 'Must be a valid date string' });
+
+export const releaseQuestionPaperSchema = z
+  .object({
+    releaseWindowEnd: validIsoDate.optional(),
+    emergencyReplace: z.boolean().default(false),
+    emergencyReason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const generateScriptsSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    courseId: optionalObjectId,
+  })
+  .strict();
+
+export const allocateEvaluatorBundleSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    courseId: objectIdSchema,
+    evaluatorId: objectIdSchema,
+    bundleCode: z.string().trim().max(32).optional(),
+    maxScripts: z.number().int().min(1).max(500).optional(),
+    workloadCap: z.number().int().min(1).max(1000).default(200),
+    dueDate: validIsoDate.optional(),
+    overrideConflict: z.boolean().default(false),
+    overrideReason: z.string().trim().max(500).optional(),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const enterMarksBatchSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    courseId: objectIdSchema,
+    rows: z
+      .array(
+        z.object({
+          scriptId: optionalObjectId,
+          dummyCode: z.string().trim().max(40).optional(),
+          studentId: optionalObjectId,
+          markStatus: z.enum(['present', 'absent', 'withheld', 'malpractice', 'not_entered']).default('present'),
+          marksObtained: z.number().min(0).max(1000).optional(),
+          remarks: z.string().trim().max(300).optional(),
+        }),
+      )
+      .min(1)
+      .max(1000),
+  })
+  .strict();
+
+export const verifyMarksBatchSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    courseId: objectIdSchema,
+    markIds: z.array(objectIdSchema).max(1000).optional(),
+  })
+  .strict();
+
+export const moderateMarksBatchSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    courseId: objectIdSchema,
+    markIds: z.array(objectIdSchema).max(1000).optional(),
+    graceDelta: z.number().min(-100).max(100).optional(),
+    setModeratedMarks: z.number().min(0).max(1000).optional(),
+    reason: z.string().trim().min(3, 'Moderation reason is required').max(500),
+  })
+  .strict();
+
+export const lockCourseMarksSchema = z
+  .object({
+    examSessionId: objectIdSchema,
+    courseId: objectIdSchema,
+  })
+  .strict();
+
+export const unlockOrCorrectMarkSchema = z
+  .object({
+    action: z.enum(['unlock', 'correct']),
+    reason: z.string().trim().min(5, 'Audit reason (>= 5 chars) is required').max(500),
+    marksObtained: z.number().min(0).max(1000).optional(),
+    markStatus: z.enum(['present', 'absent', 'withheld', 'malpractice', 'not_entered']).optional(),
+    remarks: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const listQuestionPapersQuerySchema = z
+  .object({
+    examSessionId: optionalObjectId,
+    courseId: optionalObjectId,
+    status: z.enum(['draft', 'submitted', 'scrutiny_requested', 'scrutiny_approved', 'moderated', 'approved', 'released', 'archived']).optional(),
+  })
+  .strict();
+
+export const listScriptsQuerySchema = z
+  .object({
+    examSessionId: optionalObjectId,
+    courseId: optionalObjectId,
+    evaluationStatus: z.enum(['unassigned', 'assigned', 'marks_entered', 'verified', 'moderated', 'locked']).optional(),
+    assignedEvaluatorId: optionalObjectId,
+  })
+  .strict();
+
+export const listAllocationsQuerySchema = z
+  .object({
+    examSessionId: optionalObjectId,
+    courseId: optionalObjectId,
+    evaluatorId: optionalObjectId,
+  })
+  .strict();
+
+export const listMyScriptsQuerySchema = z
+  .object({
+    examSessionId: optionalObjectId,
+    courseId: optionalObjectId,
+    bundleCode: z.string().trim().max(40).optional(),
+  })
+  .strict();
+
+export const listSessionMarksQuerySchema = z
+  .object({
+    examSessionId: optionalObjectId,
+    courseId: optionalObjectId,
+    verificationStatus: z.enum(['draft', 'submitted', 'verified', 'moderated', 'locked']).optional(),
+  })
+  .strict();
+
 

@@ -14,6 +14,8 @@ import ExamCentresSeatingPage from './exams/ExamCentresSeatingPage';
 import ExamInvigilationPage from './exams/ExamInvigilationPage';
 import ExamHallTicketsPage from './exams/ExamHallTicketsPage';
 import ExamDayOpsPage from './exams/ExamDayOpsPage';
+import ExamQuestionPapersPage from './exams/ExamQuestionPapersPage';
+import ExamEvaluationPage from './exams/ExamEvaluationPage';
 
 function ExamsShell({ children }: { children: React.ReactNode }) {
   return (
@@ -122,6 +124,22 @@ export default function Exams() {
           element={
             <RequireExamBranchAccess subDomain="exams">
               <ExamDayOpsPage />
+            </RequireExamBranchAccess>
+          }
+        />
+        <Route
+          path="question-papers"
+          element={
+            <RequireExamBranchAccess subDomain="exams">
+              <ExamQuestionPapersPage />
+            </RequireExamBranchAccess>
+          }
+        />
+        <Route
+          path="evaluation"
+          element={
+            <RequireExamBranchAccess subDomain="evaluation">
+              <ExamEvaluationPage />
             </RequireExamBranchAccess>
           }
         />

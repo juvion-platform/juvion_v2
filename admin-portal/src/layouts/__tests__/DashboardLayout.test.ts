@@ -85,7 +85,7 @@ describe('DashboardLayout navigation visibility', () => {
       expect(visible.some((i) => i.label === 'Examination Branch')).toBe(expected);
     });
 
-    it('exposes Phase 1, Phase 2 and grouped Phase 3 children under Examination Branch', () => {
+    it('exposes Phase 1, Phase 2, Phase 3 and Phase 4 grouped children under Examination Branch', () => {
       const examNav = NAV_ITEMS.find((i) => i.label === 'Examination Branch');
       expect(examNav?.to).toBe('/exams');
       expect(examNav?.children).toEqual([
@@ -104,6 +104,9 @@ describe('DashboardLayout navigation visibility', () => {
         { to: '/exams/seating', label: 'Centres & Seating' },
         { to: '/exams/invigilation', label: 'Invigilation' },
         { to: '/exams/operations', label: 'Exam-Day Operations' },
+        { label: 'Evaluation', section: true },
+        { to: '/exams/question-papers', label: 'Question Papers' },
+        { to: '/exams/evaluation', label: 'Evaluation & Marks' },
         { label: 'Setup', section: true },
         { to: '/exams/configuration', label: 'Configuration' },
       ]);

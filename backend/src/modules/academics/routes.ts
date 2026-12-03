@@ -120,6 +120,13 @@ import {
   reportIncidentSchema, reviewIncidentSchema,
   issueBookletBundleSchema, recordBookletUsageSchema, reconcileBookletSchema,
   createAccommodationSchema, decideAccommodationSchema,
+  createQuestionPaperVaultSchema, qpRemarksSchema, scrutinizeQuestionPaperSchema,
+  moderateQuestionPaperSchema, releaseQuestionPaperSchema,
+  generateScriptsSchema, allocateEvaluatorBundleSchema,
+  enterMarksBatchSchema, verifyMarksBatchSchema, moderateMarksBatchSchema,
+  lockCourseMarksSchema, unlockOrCorrectMarkSchema,
+  listQuestionPapersQuerySchema, listScriptsQuerySchema, listAllocationsQuerySchema,
+  listMyScriptsQuerySchema, listSessionMarksQuerySchema,
 } from './exam-workflow-validation';
 
 const router = Router();
@@ -167,6 +174,36 @@ const examBranchOrFaculty = (req: Request, res: Response, next: NextFunction) =>
   if (r.user?.role === 'faculty') return next();
   return examBranchConfidentialOnly(req, res, next);
 };
+const strictExamBranchOnly = (req: Request, res: Response, next: NextFunction) => {
+  const r = req as AuthRequest;
+  const role = r.user?.role;
+  const pt = r.user?.personaType;
+  const allowed = ['super_admin', 'admin', 'principal'].includes(role ?? '') || pt === 'ST-EXAM';
+  if (!allowed || r.authScope?.selfOnly) return res.status(403).json({ error: 'Access denied' });
+  return next();
+};
+const strictExamBranchOrFaculty = (req: Request, res: Response, next: NextFunction) => {
+  const r = req as AuthRequest;
+  if (r.user?.role === 'faculty') return next();
+  return strictExamBranchOnly(req, res, next);
+};
+const updateEvaluation = authorize('academics', 'update', { subDomain: 'evaluation' });
+const updateMarksSubdomain = authorize('academics', 'update', { subDomain: 'marks' });
+const authorizeEvalOrMarksWrite = tagRbac(
+  async (req: Request, res: Response, next: NextFunction) => {
+    let passed = false;
+    const probeRes = { status: () => probeRes, json: () => probeRes } as unknown as Response;
+    await updateEvaluation(req as AuthRequest, probeRes, (err?: unknown) => {
+      if (err) return next(err);
+      passed = true;
+      return next();
+    });
+    if (!passed && !res.headersSent) {
+      return updateMarksSubdomain(req as AuthRequest, res, next);
+    }
+  },
+  { module: 'academics', action: 'update', subDomain: 'evaluation', dynamic: true },
+);
 const authorizeHallTicketGenerate = tagRbac(
   (req: Request, res: Response, next: NextFunction) =>
     (req.body?.issueImmediately ? approveExam : createExam)(req as AuthRequest, res, next),
@@ -776,5 +813,36 @@ router.post('/exams/booklets/:id/reconcile', authorize('academics', 'update', { 
 router.get('/exams/accommodations', authorize('academics', 'read', { subDomain: 'exams' }), examBranchConfidentialOnly, examWorkflow.listExamAccommodationsCtrl);
 router.post('/exams/accommodations', authorize('academics', 'create', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(createAccommodationSchema), examWorkflow.upsertExamAccommodationCtrl);
 router.post('/exams/accommodations/:id/decide', authorize('academics', 'approve', { subDomain: 'exams' }), examBranchConfidentialOnly, validate(decideAccommodationSchema), examWorkflow.decideExamAccommodationCtrl);
+
+// ─── Examination Branch Phase 4 (Confidential Question Papers, Scripts, Evaluator Bundles & Marks) ─────
+// Confidential Question Paper Vault (strict Exam Branch + scoped setter/reviewer routes)
+router.get('/exams/question-papers/my', authorize('academics', 'read', { subDomain: 'exams' }), strictExamBranchOrFaculty, staffOnly, examWorkflow.listMyQuestionPapersCtrl);
+router.get('/exams/question-papers', authorize('academics', 'read', { subDomain: 'exams' }), strictExamBranchOnly, validate(listQuestionPapersQuerySchema, 'query'), examWorkflow.listQuestionPapersCtrl);
+router.post('/exams/question-papers', authorize('academics', 'create', { subDomain: 'exams' }), strictExamBranchOnly, validate(createQuestionPaperVaultSchema), examWorkflow.createQuestionPaperCtrl);
+router.post('/exams/question-papers/:id/upload', authorizeEvalOrMarksWrite, strictExamBranchOrFaculty, staffOnly, examWorkflow.qpFileUpload.single('file'), examWorkflow.examUploadMulterError, examWorkflow.uploadQuestionPaperBinaryCtrl);
+router.post('/exams/question-papers/:id/submit', authorizeEvalOrMarksWrite, strictExamBranchOrFaculty, staffOnly, validate(qpRemarksSchema), examWorkflow.submitQuestionPaperCtrl);
+router.post('/exams/question-papers/:id/scrutinize', authorizeEvalOrMarksWrite, strictExamBranchOrFaculty, staffOnly, validate(scrutinizeQuestionPaperSchema), examWorkflow.scrutinizeQuestionPaperCtrl);
+router.post('/exams/question-papers/:id/moderate', authorize('academics', 'update', { subDomain: 'exams' }), strictExamBranchOnly, validate(moderateQuestionPaperSchema), examWorkflow.moderateQuestionPaperCtrl);
+router.post('/exams/question-papers/:id/approve', authorize('academics', 'approve', { subDomain: 'exams' }), strictExamBranchOnly, validate(qpRemarksSchema), examWorkflow.approveQuestionPaperCtrl);
+router.post('/exams/question-papers/:id/release', authorize('academics', 'approve', { subDomain: 'exams' }), strictExamBranchOnly, validate(releaseQuestionPaperSchema), examWorkflow.releaseQuestionPaperCtrl);
+router.get('/exams/question-papers/:id/file', authorize('academics', 'read', { subDomain: 'exams' }), strictExamBranchOrFaculty, staffOnly, examWorkflow.downloadQuestionPaperBinaryCtrl);
+router.get('/exams/question-papers/:id/audit-logs', authorize('academics', 'read', { subDomain: 'exams' }), strictExamBranchOnly, examWorkflow.getQuestionPaperAuditLogsCtrl);
+
+// Anonymous Evaluation Scripts, Evaluator Allocation & Marks Entry/Import/Verification/Moderation/Lock
+router.post('/exams/evaluation/scripts/generate', authorize('academics', 'create', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(generateScriptsSchema), examWorkflow.generateAnonymousScriptsCtrl);
+router.get('/exams/evaluation/scripts', authorize('academics', 'read', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(listScriptsQuerySchema, 'query'), examWorkflow.listExamScriptsCtrl);
+router.get('/exams/evaluation/allocations', authorize('academics', 'read', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(listAllocationsQuerySchema, 'query'), examWorkflow.listEvaluatorAllocationsCtrl);
+router.post('/exams/evaluation/allocations', authorize('academics', 'create', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(allocateEvaluatorBundleSchema), examWorkflow.allocateEvaluatorBundleCtrl);
+router.get('/exams/evaluation/my-allocations', authorize('academics', 'read', { subDomain: 'evaluation' }), strictExamBranchOrFaculty, staffOnly, examWorkflow.listMyEvaluatorAllocationsCtrl);
+router.get('/exams/evaluation/my-scripts', authorize('academics', 'read', { subDomain: 'evaluation' }), strictExamBranchOrFaculty, staffOnly, validate(listMyScriptsQuerySchema, 'query'), examWorkflow.listMyMaskedScriptsCtrl);
+
+router.get('/exams/evaluation/marks', authorize('academics', 'read', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(listSessionMarksQuerySchema, 'query'), examWorkflow.listSessionExternalMarksCtrl);
+router.post('/exams/evaluation/marks/enter', authorizeEvalOrMarksWrite, strictExamBranchOrFaculty, staffOnly, validate(enterMarksBatchSchema), examWorkflow.enterMarksBatchCtrl);
+router.post('/exams/evaluation/marks/import/preview', authorizeEvalOrMarksWrite, strictExamBranchOrFaculty, staffOnly, examWorkflow.marksSpreadsheetUpload.single('file'), examWorkflow.examUploadMulterError, examWorkflow.previewMarksSpreadsheetCtrl);
+router.post('/exams/evaluation/marks/import/commit', authorizeEvalOrMarksWrite, strictExamBranchOrFaculty, staffOnly, examWorkflow.marksSpreadsheetUpload.single('file'), examWorkflow.examUploadMulterError, examWorkflow.commitMarksSpreadsheetCtrl);
+router.post('/exams/evaluation/marks/verify', authorize('academics', 'update', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(verifyMarksBatchSchema), examWorkflow.verifyMarksBatchCtrl);
+router.post('/exams/evaluation/marks/moderate', authorize('academics', 'update', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(moderateMarksBatchSchema), examWorkflow.moderateMarksBatchCtrl);
+router.post('/exams/evaluation/marks/lock', authorize('academics', 'update', { subDomain: 'evaluation' }), strictExamBranchOnly, validate(lockCourseMarksSchema), examWorkflow.lockCourseSessionMarksCtrl);
+router.post('/exams/evaluation/marks/:id/unlock-or-correct', authorize('academics', 'approve', { subDomain: 'exams' }), strictExamBranchOnly, validate(unlockOrCorrectMarkSchema), examWorkflow.unlockOrCorrectLockedMarkCtrl);
 
 export default router;

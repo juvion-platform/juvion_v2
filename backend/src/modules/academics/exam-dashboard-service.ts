@@ -29,6 +29,9 @@ import { ExamAttendance } from '../../models/academic-ops/ExamAttendance';
 import { ExamIncident } from '../../models/academic-ops/ExamIncident';
 import { ExamBooklet } from '../../models/academic-ops/ExamBooklet';
 import { ExamAccommodation } from '../../models/academic-ops/ExamAccommodation';
+import { QuestionPaper } from '../../models/academic-ops/QuestionPaper';
+import { ExamScript } from '../../models/academic-ops/ExamScript';
+import { EvaluatorAllocation } from '../../models/academic-ops/EvaluatorAllocation';
 
 export interface ExamDashboardFilters {
   academicYearId?: string;
@@ -92,6 +95,13 @@ function emptyDashboard(scopedDepartmentIds: string[] | null) {
       reconciledBookletsCount: 0,
       unreconciledBookletsCount: 0,
       approvedAccommodationsCount: 0,
+      questionPapersCount: 0,
+      questionPapersApprovedOrReleasedCount: 0,
+      questionPapersReleasedCount: 0,
+      anonymousScriptsCount: 0,
+      assignedScriptsCount: 0,
+      lockedMarksCount: 0,
+      evaluatorAllocationsCount: 0,
     },
     sessionsOverview: [],
     readiness: [
@@ -105,7 +115,7 @@ function emptyDashboard(scopedDepartmentIds: string[] | null) {
       { key: 'results_processing', label: 'Results Publication', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 published of 0 semester results' },
       { key: 'seating_invigilation', label: 'Centres, Seating & Invigilation', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 room(s) allocated · 0 seating finalized' },
       { key: 'exam_day_operations', label: 'Attendance, Incidents & Booklets', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 attendance finalized · 0 booklets reconciled' },
-      { key: 'question_papers', label: 'Question Paper Vault', status: 'unavailable', available: false, completed: 0, total: 0, percent: null, detail: 'Confidential question paper workflows unlock in Phase 4' },
+      { key: 'question_papers', label: 'Question Paper Vault', status: 'not_started', available: true, completed: 0, total: 0, percent: 0, detail: '0 approved/released of 0 question papers' },
     ],
     upcomingSchedules: [],
     actionItems: [],
@@ -322,6 +332,11 @@ export async function getExamDashboard(
     reconciledBookletsCount,
     unreconciledBookletsCount,
     approvedAccommodationsCount,
+    qpDocs,
+    anonymousScriptsCount,
+    assignedScriptsCount,
+    lockedMarksCount,
+    evaluatorAllocationsCount,
   ] = await Promise.all([
     ExamSession.countDocuments({
       ...sessionQuery,
@@ -395,7 +410,16 @@ export async function getExamDashboard(
       ...(studentIdList !== null ? { studentId: { $in: studentIdList } } : {}),
       status: 'approved',
     }),
+    QuestionPaper.find({ collegeId: collegeOid, ...opsSessionFilter }).select('status isSelectedRelease').lean(),
+    ExamScript.countDocuments({ collegeId: collegeOid, ...opsSessionFilter }),
+    ExamScript.countDocuments({ collegeId: collegeOid, ...opsSessionFilter, assignedEvaluatorId: { $exists: true } }),
+    ExternalMark.countDocuments({ ...markFilter, locked: true }),
+    EvaluatorAllocation.countDocuments({ collegeId: collegeOid, ...opsSessionFilter, status: { $ne: 'revoked' } }),
   ]);
+
+  const questionPapersCount = qpDocs.length;
+  const questionPapersApprovedOrReleasedCount = qpDocs.filter((q) => ['approved', 'released'].includes(q.status)).length;
+  const questionPapersReleasedCount = qpDocs.filter((q) => q.status === 'released').length;
 
   const totalRegistrations = regRows.length;
   const activeRegRows = regRows.filter((r) => r.status !== 'rejected');
@@ -634,12 +658,12 @@ export async function getExamDashboard(
     {
       key: 'question_papers',
       label: 'Question Paper Vault',
-      status: 'unavailable' as const,
-      available: false,
-      completed: 0,
-      total: 0,
-      percent: null,
-      detail: 'Confidential question paper submission, moderation & encrypted storage are scheduled for Phase 4',
+      status: stageStatus(questionPapersApprovedOrReleasedCount, questionPapersCount),
+      available: true,
+      completed: questionPapersApprovedOrReleasedCount,
+      total: questionPapersCount,
+      percent: pct(questionPapersApprovedOrReleasedCount, questionPapersCount),
+      detail: `${questionPapersApprovedOrReleasedCount} approved/released (${questionPapersReleasedCount} live) of ${questionPapersCount} question paper(s)`,
     },
   ];
 
@@ -792,6 +816,13 @@ export async function getExamDashboard(
       reconciledBookletsCount,
       unreconciledBookletsCount,
       approvedAccommodationsCount,
+      questionPapersCount,
+      questionPapersApprovedOrReleasedCount,
+      questionPapersReleasedCount,
+      anonymousScriptsCount,
+      assignedScriptsCount,
+      lockedMarksCount,
+      evaluatorAllocationsCount,
     },
     sessionsOverview,
     readiness,

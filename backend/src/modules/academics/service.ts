@@ -1056,7 +1056,14 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
 
   // ═══ Phase 6: External Marks ═══════════════════════════════
 
-  export async function listExternalMarks(collegeId: string, page: number, limit: number, semesterId?: string, authScope?: AuthScope) {
+  export async function listExternalMarks(
+    collegeId: string,
+    page: number,
+    limit: number,
+    semesterId?: string,
+    authScope?: AuthScope,
+    includeDummyCode = false,
+  ) {
     const filter: any = { collegeId };
     if (semesterId) filter.semesterId = semesterId;
     if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
@@ -1064,13 +1071,31 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
     // marks of published semesters so unpublished supplementary/improvement attempts never leak.
     if (isSelfScoped(authScope)) filter.examType = 'regular';
     await restrictToPublished(filter, collegeId, authScope);
-    return paginate(ExternalMark, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE, 'courseId', 'semesterId'] as any);
+    const res = await paginate(ExternalMark, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE, 'courseId', 'semesterId'] as any);
+    if (!includeDummyCode) {
+      const stripFields = (arr: any[]) =>
+        arr.map((row: any) => {
+          const plain = typeof row?.toObject === 'function' ? row.toObject() : { ...row };
+          delete plain.dummyCode;
+          delete plain.examScriptId;
+          return plain;
+        });
+      if (Array.isArray((res as any).items)) {
+        (res as any).items = stripFields((res as any).items);
+      }
+      if (Array.isArray((res as any).data)) {
+        (res as any).data = stripFields((res as any).data);
+      }
+    }
+    return res;
   }
-  /** 012 — regular-attempt marks freeze with the semester result; other attempts are Phase 6. */
-  async function assertMarkNotLocked(collegeId: string, mark: { studentId?: unknown; semesterId?: unknown; examType?: unknown }) {
+  /** 012 — regular-attempt marks freeze with the semester result; per-mark locked flag freezes any mark until unlocked. */
+  async function assertMarkNotLocked(collegeId: string, mark: { locked?: boolean; studentId?: unknown; semesterId?: unknown; examType?: unknown }) {
+    if (mark.locked) throw new AppError(409, 'This external mark is locked; use authorized unlock & correction.');
     if ((mark.examType ?? 'regular') === 'regular') await assertResultNotLocked(collegeId, mark.studentId, mark.semesterId);
   }
-  export async function createExternalMark(collegeId: string, data: any, performedBy: string) {
+  export async function createExternalMark(collegeId: string, data: any, performedBy: string, authScope?: AuthScope) {
+    await assertStudentVisible(collegeId, String(data.studentId), authScope);
     await assertMarkNotLocked(collegeId, data);
     const doc = await ExternalMark.create({ ...data, collegeId });
     await createAuditLog({ collegeId, entityType: 'ExternalMark', entityId: String(doc._id), entityName: String(doc._id), action: 'create', changes: [], performedBy });
@@ -1079,13 +1104,24 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
     }
     return doc;
   }
-  export async function updateExternalMark(collegeId: string, id: string, data: any, performedBy: string) {
+  export async function updateExternalMark(collegeId: string, id: string, data: any, performedBy: string, authScope?: AuthScope) {
     const existing = await ExternalMark.findOne({ _id: id, collegeId }).lean();
     if (!existing) throw new AppError(404, 'External mark not found');
+    await assertStudentVisible(collegeId, String(existing.studentId), authScope);
+    if (data.studentId && String(data.studentId) !== String(existing.studentId)) {
+      await assertStudentVisible(collegeId, String(data.studentId), authScope);
+    }
     await assertMarkNotLocked(collegeId, existing);
     await assertMarkNotLocked(collegeId, { ...existing, ...data });
-    const doc = await ExternalMark.findOneAndUpdate({ _id: id, collegeId }, { $set: data }, { new: true });
-    if (!doc) throw new AppError(404, 'External mark not found');
+    const doc = await ExternalMark.findOneAndUpdate(
+      { _id: id, collegeId, locked: { $ne: true } },
+      {
+        $set: { ...data, verificationStatus: 'submitted' },
+        $unset: { verifiedBy: 1, verifiedAt: 1, validatedBy: 1, validatedAt: 1, moderatedMarks: 1, graceMarks: 1, moderationReason: 1 },
+      },
+      { new: true },
+    );
+    if (!doc) throw new AppError(409, 'This external mark is locked; use authorized unlock & correction.');
     await createAuditLog({ collegeId, entityType: 'ExternalMark', entityId: id, entityName: id, action: 'update', changes: [], performedBy });
     const affected: Array<{ studentId?: unknown; semesterId?: unknown }> = [];
     if ((existing.examType ?? 'regular') === 'regular') affected.push({ studentId: existing.studentId, semesterId: existing.semesterId });
@@ -1093,11 +1129,13 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
     await reopenBoardReviewResults(collegeId, affected, performedBy, 'external mark updated');
     return doc;
   }
-  export async function deleteExternalMark(collegeId: string, id: string, performedBy: string) {
+  export async function deleteExternalMark(collegeId: string, id: string, performedBy: string, authScope?: AuthScope) {
     const existing = await ExternalMark.findOne({ _id: id, collegeId }).lean();
     if (!existing) throw new AppError(404, 'External mark not found');
+    await assertStudentVisible(collegeId, String(existing.studentId), authScope);
     await assertMarkNotLocked(collegeId, existing);
-    await ExternalMark.deleteOne({ _id: id, collegeId });
+    const del = await ExternalMark.deleteOne({ _id: id, collegeId, locked: { $ne: true } });
+    if (del.deletedCount !== 1) throw new AppError(409, 'This external mark is locked; use authorized unlock & correction.');
     await createAuditLog({ collegeId, entityType: 'ExternalMark', entityId: id, entityName: id, action: 'delete', changes: [], performedBy });
     if ((existing.examType ?? 'regular') === 'regular') {
       await reopenBoardReviewResults(collegeId, [{ studentId: existing.studentId, semesterId: existing.semesterId }], performedBy, 'external mark deleted');
@@ -3153,6 +3191,15 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
 
     for (const entry of marks) {
       if (locked.has(String(entry.studentId))) { skippedLocked.push(String(entry.studentId)); continue; }
+      const existingLockedMark = await ExternalMark.exists({
+        collegeId,
+        studentId: entry.studentId,
+        courseId,
+        semesterId,
+        examType,
+        locked: true,
+      });
+      if (existingLockedMark) { skippedLocked.push(String(entry.studentId)); continue; }
       // Anomaly detection
       const anomalyFlags: string[] = [];
 
@@ -3185,23 +3232,35 @@ export async function deleteExamSchedule(collegeId: string, id: string, _perform
         result = 'fail';
       }
 
-      // Upsert ExternalMark
-      await ExternalMark.findOneAndUpdate(
-        { collegeId, studentId: entry.studentId, courseId, semesterId, examType },
-        {
-          collegeId,
-          studentId: entry.studentId,
-          courseId,
-          semesterId,
-          examType,
-          maxMarks: entry.maxMarks,
-          marksObtained: entry.marksObtained,
-          result,
-          enteredBy: actorUserId, // a User ref — performedBy is the display name
-          anomalyFlags,
-        },
-        { upsert: true, new: true },
-      );
+      // Upsert ExternalMark with CAS lock guard
+      try {
+        await ExternalMark.findOneAndUpdate(
+          { collegeId, studentId: entry.studentId, courseId, semesterId, examType, locked: { $ne: true } },
+          {
+            $set: {
+              collegeId,
+              studentId: entry.studentId,
+              courseId,
+              semesterId,
+              examType,
+              maxMarks: entry.maxMarks,
+              marksObtained: entry.marksObtained,
+              result,
+              enteredBy: actorUserId, // a User ref — performedBy is the display name
+              anomalyFlags,
+              verificationStatus: 'submitted',
+            },
+            $unset: { verifiedBy: 1, verifiedAt: 1, validatedBy: 1, validatedAt: 1, moderatedMarks: 1, graceMarks: 1, moderationReason: 1 },
+          },
+          { upsert: true, new: true },
+        );
+      } catch (err: any) {
+        if (err?.code === 11000) {
+          skippedLocked.push(String(entry.studentId));
+          continue;
+        }
+        throw err;
+      }
 
       results.push({
         studentId: entry.studentId,

@@ -103,3 +103,11 @@ Each task is test-first: the test is written, seen failing for the defect, then 
 | 1.8 | Apply legacy session backfill & `seed:exam-demo` to local `juvion_v2`; verify local counts & idempotency | dry-run + apply verification | §9, §10 | done |
 | 1.9 | Run full test suites (`typecheck`, backend unit + e2e, admin-portal tests + builds) & Playwright (`exam-config.spec.ts`, `examination-branch.spec.ts`) + live browser UI verification with screenshots | all Phase 1 suites + live browser checks | §13, §14 | done |
 | 1.10 | Run Gate 2 validators (API Security, Architecture, Data Layer) + Gate 3 audit + record completion & local commits | `gate2-resolution.md`, `gate3-audit.md` | §13, §15 | done |
+
+## Phase 4 — Confidential Question Papers Vault, Anonymous Scripts & Evaluation Governance
+
+- [x] **Phase 4 Closed & Verified (`2026-12-03`)**:
+  - Updated `plan.md` (§1c) & `.gitignore` (`backend/.exam-vault/`), added `QuestionPaper`, `ExamScript`, `EvaluatorAllocation`, extended `ExternalMark` & `InternalMark`, AES-256-GCM vault (`exam-storage.ts`), bounded CSV/XLSX parser (`exam-spreadsheet-parser.ts`), `exam-question-paper-service.ts`, and `exam-evaluation-service.ts`.
+  - Built `/exams/question-papers` (`ExamQuestionPapersPage.tsx`), `/exams/evaluation` (`ExamEvaluationPage.tsx`), scoped `/academics/exam-duties` (`FacultyExamDutiesPage.tsx`), live `question_papers` dashboard readiness, and idempotent `seed-exam-demo.ts` Phase 4 demo dataset.
+  - Verified post-final-edit: `tsc --noEmit` (0), backend & admin-portal builds (0), admin-portal tests (`56/56` files, `390/390` tests), backend Phase 4 unit suites (`3/3` files, `8/8` tests), backend E2E (`4/4` files, `31/31` tests including `exam-phase4.test.ts` & `rbac-route-walk.test.ts`), and Playwright `exam-phase4.spec.ts` (`2/2` pass).
+  - Gate 2 Round 2/3 independent validators (`API Security`, `Architecture`, `Data Layer`) all returned **PASS (`0 CRITICAL / 0 HIGH / 0 MEDIUM`)**; documented in `gate2-phase4-*.md` & `gate3-phase4-audit.md`.

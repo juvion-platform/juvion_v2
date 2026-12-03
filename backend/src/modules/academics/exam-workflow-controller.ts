@@ -1,4 +1,5 @@
-import { Response, NextFunction } from 'express';
+import multer from 'multer';
+import { Request, Response, NextFunction } from 'express';
 import { AuthRequest } from '../../middleware/authenticate';
 import { AppError } from '../../middleware/errorHandler';
 import { assertStudentVisible } from './result-visibility';
@@ -11,6 +12,9 @@ import * as seatSvc from './exam-seating-service';
 import * as invSvc from './exam-invigilation-service';
 import * as htSvc from './exam-hall-ticket-service';
 import * as opsSvc from './exam-operations-service';
+import * as qpSvc from './exam-question-paper-service';
+import * as evalSvc from './exam-evaluation-service';
+import { QP_MAX_BYTES } from '../../shared/storage/exam-storage';
 
 const safeDownloadFilename = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, '_');
 
@@ -19,6 +23,26 @@ const actorOf = (req: AuthRequest) => ({
   userName: req.user?.name || 'System',
   role: req.user?.role,
 });
+
+const isStrictConfidentialStaff = (req: AuthRequest) =>
+  ['super_admin', 'admin', 'principal'].includes(req.user?.role ?? '') || req.user?.personaType === 'ST-EXAM';
+
+export const qpFileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: QP_MAX_BYTES },
+});
+
+export const marksSpreadsheetUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+export function examUploadMulterError(err: unknown, _req: Request, _res: Response, next: NextFunction) {
+  if (err instanceof multer.MulterError) {
+    return next(new AppError(400, err.code === 'LIMIT_FILE_SIZE' ? 'Uploaded file exceeds maximum allowed size' : err.message));
+  }
+  return next(err);
+}
 
 // ─── Notifications ─────────────────────────────────────────
 
@@ -698,6 +722,314 @@ export async function upsertExamAccommodationCtrl(req: AuthRequest, res: Respons
 export async function decideExamAccommodationCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     res.json(await opsSvc.decideExamAccommodation(req.collegeId!, req.params.id as string, req.body, actorOf(req), req.authScope));
+  } catch (e) {
+    next(e);
+  }
+}
+
+// ─── Phase 4: Confidential Question Papers ────────────────────────────
+
+const reqMetaOf = (req: AuthRequest) => ({
+  ip: req.ip,
+  userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined,
+});
+
+export async function listQuestionPapersCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { examSessionId, courseId, status } = req.query as Record<string, string | undefined>;
+    res.json(await qpSvc.listQuestionPapers(req.collegeId!, { examSessionId, courseId, status }));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function listMyQuestionPapersCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await qpSvc.listMyAssignedQuestionPapers(req.collegeId!, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function createQuestionPaperCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.status(201).json(await qpSvc.createQuestionPaperAssignment(req.collegeId!, req.body, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function uploadQuestionPaperBinaryCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.file) throw new AppError(400, 'Question paper file (field "file") is required');
+    res.json(
+      await qpSvc.uploadQuestionPaperBinary(
+        req.collegeId!,
+        req.params.id as string,
+        req.file,
+        actorOf(req),
+        isStrictConfidentialStaff(req),
+        reqMetaOf(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function submitQuestionPaperCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(
+      await qpSvc.submitQuestionPaper(
+        req.collegeId!,
+        req.params.id as string,
+        req.body?.remarks,
+        actorOf(req),
+        isStrictConfidentialStaff(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function scrutinizeQuestionPaperCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(
+      await qpSvc.scrutinizeQuestionPaper(
+        req.collegeId!,
+        req.params.id as string,
+        req.body.decision,
+        req.body.remarks,
+        actorOf(req),
+        isStrictConfidentialStaff(req),
+        reqMetaOf(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function moderateQuestionPaperCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(
+      await qpSvc.moderateQuestionPaper(
+        req.collegeId!,
+        req.params.id as string,
+        req.body.remarks,
+        actorOf(req),
+        reqMetaOf(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function approveQuestionPaperCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(
+      await qpSvc.approveQuestionPaper(
+        req.collegeId!,
+        req.params.id as string,
+        req.body?.remarks,
+        actorOf(req),
+        reqMetaOf(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function releaseQuestionPaperCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(
+      await qpSvc.releaseQuestionPaper(
+        req.collegeId!,
+        req.params.id as string,
+        req.body ?? {},
+        actorOf(req),
+        reqMetaOf(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function downloadQuestionPaperBinaryCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const file = await qpSvc.downloadQuestionPaperBinary(
+      req.collegeId!,
+      req.params.id as string,
+      actorOf(req),
+      isStrictConfidentialStaff(req),
+      reqMetaOf(req),
+    );
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadFilename(file.fileName)}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(file.buffer);
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function getQuestionPaperAuditLogsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await qpSvc.getQuestionPaperAuditLogs(req.collegeId!, req.params.id as string));
+  } catch (e) {
+    next(e);
+  }
+}
+
+// ─── Phase 4: Anonymous Scripts, Evaluator Bundles & Marks ────────────
+
+export async function generateAnonymousScriptsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.status(201).json(await evalSvc.generateAnonymousScriptsForSession(req.collegeId!, req.body, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function listExamScriptsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { examSessionId, courseId, evaluationStatus, assignedEvaluatorId } = req.query as Record<string, string | undefined>;
+    res.json(await evalSvc.listExamScripts(req.collegeId!, { examSessionId, courseId, evaluationStatus, assignedEvaluatorId }));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function listEvaluatorAllocationsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { examSessionId, courseId, evaluatorId } = req.query as Record<string, string | undefined>;
+    res.json(await evalSvc.listEvaluatorAllocations(req.collegeId!, { examSessionId, courseId, evaluatorId }));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function allocateEvaluatorBundleCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.status(201).json(await evalSvc.allocateEvaluatorBundle(req.collegeId!, req.body, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function listMyEvaluatorAllocationsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await evalSvc.listMyEvaluatorAllocations(req.collegeId!, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function listMyMaskedScriptsCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { examSessionId, courseId, bundleCode } = req.query as Record<string, string | undefined>;
+    res.json(await evalSvc.listMyMaskedScripts(req.collegeId!, actorOf(req), { examSessionId, courseId, bundleCode }));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function enterMarksBatchCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(
+      await evalSvc.enterMarksBatch(
+        req.collegeId!,
+        req.body,
+        actorOf(req),
+        isStrictConfidentialStaff(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function previewMarksSpreadsheetCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.file) throw new AppError(400, 'Marks spreadsheet file (.csv or .xlsx) is required');
+    const examSessionId = String(req.body?.examSessionId ?? req.query?.examSessionId ?? '');
+    const courseId = String(req.body?.courseId ?? req.query?.courseId ?? '');
+    if (!examSessionId || !courseId) throw new AppError(400, 'examSessionId and courseId are required');
+    res.json(
+      await evalSvc.previewMarksSpreadsheet(
+        req.collegeId!,
+        req.file,
+        { examSessionId, courseId },
+        actorOf(req),
+        isStrictConfidentialStaff(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function commitMarksSpreadsheetCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    if (!req.file) throw new AppError(400, 'Marks spreadsheet file (.csv or .xlsx) is required');
+    const examSessionId = String(req.body?.examSessionId ?? req.query?.examSessionId ?? '');
+    const courseId = String(req.body?.courseId ?? req.query?.courseId ?? '');
+    if (!examSessionId || !courseId) throw new AppError(400, 'examSessionId and courseId are required');
+    res.json(
+      await evalSvc.commitMarksSpreadsheet(
+        req.collegeId!,
+        req.file,
+        { examSessionId, courseId },
+        actorOf(req),
+        isStrictConfidentialStaff(req),
+      ),
+    );
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function verifyMarksBatchCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await evalSvc.verifyMarksBatch(req.collegeId!, req.body, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function moderateMarksBatchCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await evalSvc.moderateMarksBatch(req.collegeId!, req.body, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function lockCourseSessionMarksCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await evalSvc.lockCourseSessionMarks(req.collegeId!, req.body, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function unlockOrCorrectLockedMarkCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    res.json(await evalSvc.unlockOrCorrectLockedMark(req.collegeId!, req.params.id as string, req.body, actorOf(req)));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function listSessionExternalMarksCtrl(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { examSessionId, courseId, verificationStatus } = req.query as Record<string, string | undefined>;
+    res.json(await evalSvc.listSessionExternalMarks(req.collegeId!, { examSessionId, courseId, verificationStatus }));
   } catch (e) {
     next(e);
   }

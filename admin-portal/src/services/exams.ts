@@ -68,6 +68,13 @@ export interface ExamDashboardResponse {
     reconciledBookletsCount?: number;
     unreconciledBookletsCount?: number;
     approvedAccommodationsCount?: number;
+    questionPapersCount?: number;
+    questionPapersApprovedOrReleasedCount?: number;
+    questionPapersReleasedCount?: number;
+    anonymousScriptsCount?: number;
+    assignedScriptsCount?: number;
+    lockedMarksCount?: number;
+    evaluatorAllocationsCount?: number;
   };
   sessionsOverview: Array<{
     _id: string;
@@ -526,4 +533,116 @@ export const upsertExamAccommodation = (data: Record<string, unknown>) =>
 
 export const decideExamAccommodation = (id: string, data: Record<string, unknown>) =>
   api.post(`/academics/exams/accommodations/${id}/decide`, data).then((r) => r.data);
+
+// ═══ Phase 4: Confidential Question Papers, Evaluation & Marks ═══
+
+export const listExamEvaluators = () =>
+  api.get('/academics/exam-config/evaluators', { params: { limit: 200 } }).then((r) => r.data);
+
+export const listQuestionPaperBlueprints = () =>
+  api.get('/academics/exam-config/question-papers', { params: { limit: 200 } }).then((r) => r.data);
+
+export const listQuestionPapers = (params: { examSessionId?: string; courseId?: string; status?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/question-papers', { params: cleaned }).then((r) => r.data);
+};
+
+export const listMyQuestionPapers = () =>
+  api.get('/academics/exams/question-papers/my').then((r) => r.data);
+
+export const createQuestionPaper = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/question-papers', data).then((r) => r.data);
+
+export const uploadQuestionPaperFile = (id: string, file: File) => {
+  const form = new FormData();
+  form.append('file', file);
+  return api.post(`/academics/exams/question-papers/${id}/upload`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }).then((r) => r.data);
+};
+
+export const submitQuestionPaper = (id: string, remarks?: string) =>
+  api.post(`/academics/exams/question-papers/${id}/submit`, { remarks }).then((r) => r.data);
+
+export const scrutinizeQuestionPaper = (id: string, decision: 'approve' | 'request_changes', remarks: string) =>
+  api.post(`/academics/exams/question-papers/${id}/scrutinize`, { decision, remarks }).then((r) => r.data);
+
+export const moderateQuestionPaper = (id: string, remarks: string) =>
+  api.post(`/academics/exams/question-papers/${id}/moderate`, { remarks }).then((r) => r.data);
+
+export const approveQuestionPaper = (id: string, remarks?: string) =>
+  api.post(`/academics/exams/question-papers/${id}/approve`, { remarks }).then((r) => r.data);
+
+export const releaseQuestionPaper = (id: string, data: { releaseWindowEnd?: string; emergencyReplace?: boolean; emergencyReason?: string } = {}) =>
+  api.post(`/academics/exams/question-papers/${id}/release`, data).then((r) => r.data);
+
+export const downloadQuestionPaperFile = (id: string) =>
+  api.get(`/academics/exams/question-papers/${id}/file`, { responseType: 'blob' }).then((r) => r.data as Blob);
+
+export const getQuestionPaperAuditLogs = (id: string) =>
+  api.get(`/academics/exams/question-papers/${id}/audit-logs`).then((r) => r.data);
+
+export const generateAnonymousScripts = (data: { examSessionId: string; courseId?: string }) =>
+  api.post('/academics/exams/evaluation/scripts/generate', data).then((r) => r.data);
+
+export const listExamScripts = (params: { examSessionId?: string; courseId?: string; evaluationStatus?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/evaluation/scripts', { params: cleaned }).then((r) => r.data);
+};
+
+export const listEvaluatorAllocations = (params: { examSessionId?: string; courseId?: string; evaluatorId?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/evaluation/allocations', { params: cleaned }).then((r) => r.data);
+};
+
+export const allocateEvaluatorBundle = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/evaluation/allocations', data).then((r) => r.data);
+
+export const listMyEvaluatorAllocations = () =>
+  api.get('/academics/exams/evaluation/my-allocations').then((r) => r.data);
+
+export const listMyMaskedScripts = (params: { examSessionId?: string; courseId?: string; bundleCode?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/evaluation/my-scripts', { params: cleaned }).then((r) => r.data);
+};
+
+export const listSessionExternalMarks = (params: { examSessionId?: string; courseId?: string; verificationStatus?: string } = {}) => {
+  const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+  return api.get('/academics/exams/evaluation/marks', { params: cleaned }).then((r) => r.data);
+};
+
+export const enterMarksBatch = (data: Record<string, unknown>) =>
+  api.post('/academics/exams/evaluation/marks/enter', data).then((r) => r.data);
+
+export const previewMarksSpreadsheet = (examSessionId: string, courseId: string, file: File) => {
+  const form = new FormData();
+  form.append('examSessionId', examSessionId);
+  form.append('courseId', courseId);
+  form.append('file', file);
+  return api.post('/academics/exams/evaluation/marks/import/preview', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }).then((r) => r.data);
+};
+
+export const commitMarksSpreadsheet = (examSessionId: string, courseId: string, file: File) => {
+  const form = new FormData();
+  form.append('examSessionId', examSessionId);
+  form.append('courseId', courseId);
+  form.append('file', file);
+  return api.post('/academics/exams/evaluation/marks/import/commit', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }).then((r) => r.data);
+};
+
+export const verifyMarksBatch = (data: { examSessionId: string; courseId: string; markIds?: string[] }) =>
+  api.post('/academics/exams/evaluation/marks/verify', data).then((r) => r.data);
+
+export const moderateMarksBatch = (data: { examSessionId: string; courseId: string; markIds?: string[]; graceDelta?: number; setModeratedMarks?: number; reason: string }) =>
+  api.post('/academics/exams/evaluation/marks/moderate', data).then((r) => r.data);
+
+export const lockCourseSessionMarks = (data: { examSessionId: string; courseId: string }) =>
+  api.post('/academics/exams/evaluation/marks/lock', data).then((r) => r.data);
+
+export const unlockOrCorrectLockedMark = (id: string, data: { action: 'unlock' | 'correct'; reason: string; marksObtained?: number; markStatus?: string; remarks?: string }) =>
+  api.post(`/academics/exams/evaluation/marks/${id}/unlock-or-correct`, data).then((r) => r.data);
 

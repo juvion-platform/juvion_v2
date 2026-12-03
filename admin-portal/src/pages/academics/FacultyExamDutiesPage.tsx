@@ -1,11 +1,18 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck, CalendarClock, MapPin, ClipboardCheck, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, CalendarClock, MapPin, ClipboardCheck, CheckCircle2, FileLock2, FileSpreadsheet, Upload, Send, Download } from 'lucide-react';
 import {
   listMyFacultyDuties,
   getScheduleAttendanceRoster,
   saveExamAttendanceDraft,
   finalizeExamAttendance,
+  listMyQuestionPapers,
+  uploadQuestionPaperFile,
+  submitQuestionPaper,
+  downloadQuestionPaperFile,
+  listMyEvaluatorAllocations,
+  listMyMaskedScripts,
+  enterMarksBatch,
 } from '../../services/exams';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
@@ -18,6 +25,77 @@ export default function FacultyExamDutiesPage() {
   const qc = useQueryClient();
   const [activeScheduleId, setActiveScheduleId] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<Record<string, string>>({});
+  const [maskedDrafts, setMaskedDrafts] = useState<Record<string, { markStatus: string; marksObtained: string }>>({});
+  const [qpFiles, setQpFiles] = useState<Record<string, File | null>>({});
+
+  const { data: myQpData } = useQuery({
+    queryKey: ['my-assigned-qps'],
+    queryFn: listMyQuestionPapers,
+  });
+
+  const { data: myAllocData } = useQuery({
+    queryKey: ['my-eval-allocations'],
+    queryFn: listMyEvaluatorAllocations,
+  });
+
+  const { data: myScriptsData } = useQuery({
+    queryKey: ['my-masked-scripts'],
+    queryFn: () => listMyMaskedScripts(),
+  });
+
+  const qpUploadMut = useMutation({
+    mutationFn: ({ id, file }: { id: string; file: File }) => uploadQuestionPaperFile(id, file),
+    onSuccess: () => {
+      toast.success('Question paper uploaded to encrypted vault');
+      qc.invalidateQueries({ queryKey: ['my-assigned-qps'] });
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.error || 'Upload failed'),
+  });
+
+  const qpSubmitMut = useMutation({
+    mutationFn: (id: string) => submitQuestionPaper(id, 'Submitted by assigned setter'),
+    onSuccess: () => {
+      toast.success('Question paper submitted for scrutiny');
+      qc.invalidateQueries({ queryKey: ['my-assigned-qps'] });
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.error || 'Submit failed'),
+  });
+
+  const saveMaskedMut = useMutation({
+    mutationFn: async () => {
+      const target = (myScriptsData?.items || []).filter((s: any) => maskedDrafts[s._id]);
+      if (target.length === 0) throw new Error('Enter at least one script mark');
+      const byPair = new Map<string, any[]>();
+      for (const s of target) {
+        const key = `${s.examSession?._id}:${s.course?._id}`;
+        const list = byPair.get(key) || [];
+        list.push(s);
+        byPair.set(key, list);
+      }
+      for (const [key, list] of byPair.entries()) {
+        const [examSessionId, courseId] = key.split(':');
+        await enterMarksBatch({
+          examSessionId,
+          courseId,
+          rows: list.map((s) => {
+            const d = maskedDrafts[s._id]!;
+            return {
+              scriptId: s._id,
+              markStatus: d.markStatus,
+              marksObtained: d.markStatus === 'present' ? Number(d.marksObtained) : 0,
+            };
+          }),
+        });
+      }
+    },
+    onSuccess: () => {
+      toast.success('Assigned script marks submitted cleanly');
+      setMaskedDrafts({});
+      qc.invalidateQueries({ queryKey: ['my-masked-scripts'] });
+      qc.invalidateQueries({ queryKey: ['my-eval-allocations'] });
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.error || e?.message || 'Failed to save marks'),
+  });
 
   const { data, isLoading } = useQuery({
     queryKey: ['my-faculty-exam-duties'],
@@ -207,6 +285,153 @@ export default function FacultyExamDutiesPage() {
           </div>
         )}
       </Modal>
+
+      {/* Scoped Assigned Question Papers */}
+      <div className="card p-5 space-y-3">
+        <h3 className="text-base font-semibold text-navy flex items-center gap-2">
+          <FileLock2 size={18} className="text-indigo-600" />
+          Assigned Confidential Question Papers ({(myQpData?.items || []).length})
+        </h3>
+        {(myQpData?.items || []).length === 0 ? (
+          <p className="text-xs text-gray-500">No question paper setting or scrutiny assignments currently assigned to you.</p>
+        ) : (
+          <div className="space-y-2">
+            {(myQpData?.items || []).map((qp: any) => (
+              <div key={qp._id} className="p-3 rounded-lg border border-gray-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-gray-900">{qp.title} (Set {qp.setCode} v{qp.version})</div>
+                  <div className="text-gray-500">{qp.courseId?.code} · {qp.examSessionId?.code} · Status: <strong>{qp.status}</strong></div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {['draft', 'scrutiny_requested'].includes(qp.status) && (
+                    <>
+                      <input type="file" accept=".pdf,.docx,.txt" onChange={(e) => setQpFiles({ ...qpFiles, [qp._id]: e.target.files?.[0] || null })} className="text-xs max-w-[180px]" />
+                      <button
+                        type="button"
+                        disabled={!qpFiles[qp._id] || qpUploadMut.isPending}
+                        onClick={() => qpUploadMut.mutate({ id: qp._id, file: qpFiles[qp._id]! })}
+                        className="btn-secondary text-xs px-2.5 py-1 inline-flex items-center gap-1"
+                      >
+                        <Upload size={12} /> Upload
+                      </button>
+                      {qp.fileName && (
+                        <button type="button" onClick={() => qpSubmitMut.mutate(qp._id)} className="btn-primary text-xs px-2.5 py-1 inline-flex items-center gap-1">
+                          <Send size={12} /> Submit
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {qp.fileName && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const blob = await downloadQuestionPaperFile(qp._id);
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = qp.fileName || `QP-${qp.setCode}.pdf`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        } catch (err: any) {
+                          toast.error(err?.response?.data?.error || 'Unable to download confidential paper');
+                        }
+                      }}
+                      className="btn-secondary text-xs px-2.5 py-1 inline-flex items-center gap-1"
+                    >
+                      <Download size={12} /> Download
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Scoped Masked Evaluator Scripts */}
+      <div className="card p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-semibold text-navy flex items-center gap-2">
+            <FileSpreadsheet size={18} className="text-emerald-600" />
+            Assigned Evaluation Bundles &amp; Anonymous Scripts ({(myScriptsData?.items || []).length})
+          </h3>
+          {(myScriptsData?.items || []).length > 0 && (
+            <button type="button" disabled={saveMaskedMut.isPending} onClick={() => saveMaskedMut.mutate()} className="btn-primary text-xs px-3 py-1.5">
+              Save Assigned Script Marks
+            </button>
+          )}
+        </div>
+        {(myAllocData?.items || []).length > 0 && (
+          <div className="flex flex-wrap gap-2 text-xs">
+            {(myAllocData?.items || []).map((al: any) => (
+              <div key={al._id} className="px-2.5 py-1.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
+                Bundle <strong>{al.bundleCode}</strong> · {al.courseId?.code} · {al.completedCount}/{al.assignedCount} graded
+              </div>
+            ))}
+          </div>
+        )}
+        {(myScriptsData?.items || []).length === 0 ? (
+          <p className="text-xs text-gray-500">No anonymous script evaluation bundles currently assigned to you.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-gray-50 border-b border-gray-200 text-left font-semibold text-gray-500 uppercase">
+                  <th className="px-3 py-2">Dummy Code (Identity Masked)</th>
+                  <th className="px-3 py-2">Course / Bundle</th>
+                  <th className="px-3 py-2">Mark Status</th>
+                  <th className="px-3 py-2">Marks (Max)</th>
+                  <th className="px-3 py-2">Stage</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {(myScriptsData?.items || []).map((sc: any) => {
+                  const d = maskedDrafts[sc._id] ?? {
+                    markStatus: sc.mark?.markStatus || (sc.attendanceStatus === 'absent' ? 'absent' : 'present'),
+                    marksObtained: sc.mark ? String(sc.mark.marksObtained) : '',
+                  };
+                  const locked = Boolean(sc.mark?.locked || ['verified', 'moderated', 'locked'].includes(sc.mark?.verificationStatus));
+                  return (
+                    <tr key={sc._id}>
+                      <td className="px-3 py-2 font-mono font-semibold text-indigo-700">{sc.dummyCode}</td>
+                      <td className="px-3 py-2">{sc.course?.code} · {sc.bundleCode}</td>
+                      <td className="px-3 py-2">
+                        <select
+                          disabled={locked}
+                          className="input py-1 text-xs w-32"
+                          value={d.markStatus}
+                          onChange={(e) => setMaskedDrafts({ ...maskedDrafts, [sc._id]: { ...d, markStatus: e.target.value } })}
+                        >
+                          <option value="present">present</option>
+                          <option value="absent">absent</option>
+                          <option value="withheld">withheld</option>
+                          <option value="malpractice">malpractice</option>
+                        </select>
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            disabled={locked || d.markStatus !== 'present'}
+                            className="input py-1 text-xs w-20"
+                            value={d.markStatus === 'present' ? d.marksObtained : '0'}
+                            onChange={(e) => setMaskedDrafts({ ...maskedDrafts, [sc._id]: { ...d, marksObtained: e.target.value } })}
+                          />
+                          <span className="text-gray-400">/ {sc.maxMarks}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <Badge variant={locked ? 'success' : 'info'}>{sc.mark?.verificationStatus || sc.evaluationStatus}</Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -57,6 +57,24 @@ import { HallTicket } from '../models/academic-ops/HallTicket';
 import { ExamAttendance } from '../models/academic-ops/ExamAttendance';
 import { ExamBooklet } from '../models/academic-ops/ExamBooklet';
 import { ExamAccommodation } from '../models/academic-ops/ExamAccommodation';
+import { QuestionPaper } from '../models/academic-ops/QuestionPaper';
+import { ExamScript } from '../models/academic-ops/ExamScript';
+import { EvaluatorAllocation } from '../models/academic-ops/EvaluatorAllocation';
+import { ExternalMark } from '../models/academic-ops/ExternalMark';
+import {
+  createQuestionPaperAssignment,
+  uploadQuestionPaperBinary,
+  submitQuestionPaper,
+  scrutinizeQuestionPaper,
+  moderateQuestionPaper,
+  approveQuestionPaper,
+  releaseQuestionPaper,
+} from '../modules/academics/exam-question-paper-service';
+import {
+  generateAnonymousScriptsForSession,
+  allocateEvaluatorBundle,
+  enterMarksBatch,
+} from '../modules/academics/exam-evaluation-service';
 import { CondonationRequest } from '../models/academic-ops/CondonationRequest';
 import { AttendanceSummary } from '../models/academic-ops/AttendanceSummary';
 import { Invoice } from '../models/finance/Invoice';
@@ -103,6 +121,10 @@ export interface ExamSeedCounts {
   attendanceSheets: number;
   bookletBundles: number;
   accommodations: number;
+  questionPaperVaults: number;
+  examScripts: number;
+  evaluatorAllocations: number;
+  externalMarks: number;
 }
 
 export interface ExamDemoSeedSummary {
@@ -159,6 +181,10 @@ export async function runExamDemoSeed(opts: {
     attendanceSheets: 0,
     bookletBundles: 0,
     accommodations: 0,
+    questionPaperVaults: 0,
+    examScripts: 0,
+    evaluatorAllocations: 0,
+    externalMarks: 0,
   };
   const skipped: ExamSeedCounts = { ...created };
 
@@ -1430,6 +1456,122 @@ export async function runExamDemoSeed(opts: {
         created.attendanceSheets += 1;
       } else {
         skipped.attendanceSheets += exAtt;
+      }
+
+      // 11. Phase 4 Demo Seed: Confidential Question Papers (Set A released + Set B approved reserve),
+      //     Anonymous Scripts, Evaluator Bundle Allocation & External Marks
+      const exQps = await QuestionPaper.countDocuments({ collegeId, examSessionId: sessOpen._id });
+      if (exQps === 0 && courses[0]) {
+        const demoCourse = courses[0];
+        const extEval = await Evaluator.findOne({ collegeId, status: 'active' }).sort({ kind: 1 }).lean();
+        const samplePdf = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n', 'utf8');
+        const qpA = await createQuestionPaperAssignment(
+          collegeIdStr,
+          {
+            examSessionId: String(sessOpen._id),
+            courseId: String(demoCourse._id),
+            title: `${demoCourse.code} — End-Semester Examination Paper (Set A)`,
+            setCode: 'A',
+            maxMarks: 70,
+            durationMinutes: 180,
+            setterEvaluatorId: extEval ? String(extEval._id) : undefined,
+            setterName: extEval?.name || 'Demo External Setter',
+          },
+          actor,
+        ).catch(() => null);
+        if (qpA) {
+          await uploadQuestionPaperBinary(collegeIdStr, String(qpA._id), { buffer: samplePdf, mimetype: 'application/pdf', originalname: `${demoCourse.code}-SetA.pdf` }, actor, true).catch(() => {});
+          await submitQuestionPaper(collegeIdStr, String(qpA._id), 'Demo submission', actor, true).catch(() => {});
+          await scrutinizeQuestionPaper(collegeIdStr, String(qpA._id), 'approve', 'Verified against syllabus & blueprint', actor, true).catch(() => {});
+          await moderateQuestionPaper(collegeIdStr, String(qpA._id), 'Difficulty balanced for CoE approval', actor).catch(() => {});
+          await approveQuestionPaper(collegeIdStr, String(qpA._id), 'Approved for demo session', actor).catch(() => {});
+          await releaseQuestionPaper(collegeIdStr, String(qpA._id), {}, actor).catch(() => {});
+          created.questionPaperVaults += 1;
+        }
+        const qpB = await createQuestionPaperAssignment(
+          collegeIdStr,
+          {
+            examSessionId: String(sessOpen._id),
+            courseId: String(demoCourse._id),
+            title: `${demoCourse.code} — Reserve Examination Paper (Set B)`,
+            setCode: 'B',
+            maxMarks: 70,
+            durationMinutes: 180,
+            setterEvaluatorId: extEval ? String(extEval._id) : undefined,
+            setterName: extEval?.name || 'Demo External Setter',
+          },
+          actor,
+        ).catch(() => null);
+        if (qpB) {
+          await uploadQuestionPaperBinary(collegeIdStr, String(qpB._id), { buffer: samplePdf, mimetype: 'application/pdf', originalname: `${demoCourse.code}-SetB.pdf` }, actor, true).catch(() => {});
+          await submitQuestionPaper(collegeIdStr, String(qpB._id), 'Reserve Set B', actor, true).catch(() => {});
+          await scrutinizeQuestionPaper(collegeIdStr, String(qpB._id), 'approve', 'Verified reserve set', actor, true).catch(() => {});
+          await moderateQuestionPaper(collegeIdStr, String(qpB._id), 'Moderated reserve set', actor).catch(() => {});
+          await approveQuestionPaper(collegeIdStr, String(qpB._id), 'Approved standby set', actor).catch(() => {});
+          created.questionPaperVaults += 1;
+        }
+      } else {
+        skipped.questionPaperVaults += exQps;
+      }
+
+      const exScripts = await ExamScript.countDocuments({ collegeId, examSessionId: sessOpen._id });
+      if (exScripts === 0) {
+        const scGen = await generateAnonymousScriptsForSession(collegeIdStr, { examSessionId: String(sessOpen._id) }, actor).catch(() => ({ createdCount: 0 }));
+        created.examScripts += scGen.createdCount;
+      } else {
+        skipped.examScripts += exScripts;
+      }
+
+      const exAllocs = await EvaluatorAllocation.countDocuments({ collegeId, examSessionId: sessOpen._id });
+      if (exAllocs === 0) {
+        const firstScript = await ExamScript.findOne({ collegeId, examSessionId: sessOpen._id }).lean();
+        const externalEval = await Evaluator.findOne({ collegeId, status: 'active', kind: { $in: ['external', 'cross_college'] } }).lean()
+          ?? await Evaluator.findOne({ collegeId, status: 'active' }).lean();
+        if (firstScript && externalEval) {
+          const al = await allocateEvaluatorBundle(
+            collegeIdStr,
+            {
+              examSessionId: String(sessOpen._id),
+              courseId: String(firstScript.courseId),
+              evaluatorId: String(externalEval._id),
+              overrideConflict: true,
+              overrideReason: 'Demo seed evaluator bundle allocation',
+            },
+            actor,
+          ).catch(() => null);
+          if (al) created.evaluatorAllocations += 1;
+        }
+      } else {
+        skipped.evaluatorAllocations += exAllocs;
+      }
+
+      const exMarks = await ExternalMark.countDocuments({ collegeId, examSessionId: sessOpen._id });
+      if (exMarks === 0) {
+        const firstAlloc = await EvaluatorAllocation.findOne({ collegeId, examSessionId: sessOpen._id }).lean();
+        const bundleScripts = firstAlloc
+          ? await ExamScript.find({ collegeId, evaluatorAllocationId: firstAlloc._id }).limit(2).lean()
+          : [];
+        if (firstAlloc && bundleScripts.length > 0) {
+          const mkRes = await enterMarksBatch(
+            collegeIdStr,
+            {
+              examSessionId: String(sessOpen._id),
+              courseId: String(firstAlloc.courseId),
+              rows: bundleScripts.map((sc, idx) => ({
+                scriptId: String(sc._id),
+                markStatus: 'present' as const,
+                marksObtained: Math.min(68, 42 + idx * 14),
+                remarks: 'Demo evaluated marks',
+              })),
+            },
+            actor,
+            true,
+            'manual',
+          ).catch(() => ({ enteredCount: 0 }));
+          created.externalMarks += mkRes.enteredCount;
+        }
+      } else {
+        skipped.externalMarks += exMarks;
       }
     }
   }
