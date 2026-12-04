@@ -38,6 +38,7 @@ export default function EntityPicker<T>({
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [cachedLabel, setCachedLabel] = useState<{ id: string; label: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -77,7 +78,8 @@ export default function EntityPicker<T>({
   }, [data]);
 
   const selected = items.find((i) => getId(i) === value);
-  const selectedLabel = selected ? getLabel(selected) : (value ? (fallbackLabel ?? value) : '');
+  const resolvedCached = cachedLabel && cachedLabel.id === value ? cachedLabel.label : undefined;
+  const selectedLabel = selected ? getLabel(selected) : (value ? (resolvedCached ?? fallbackLabel ?? value) : '');
 
   return (
     <div ref={rootRef} className="relative">
@@ -99,7 +101,7 @@ export default function EntityPicker<T>({
               role="button"
               tabIndex={-1}
               aria-label="Clear selection"
-              onClick={(e) => { e.stopPropagation(); onChange(''); }}
+              onClick={(e) => { e.stopPropagation(); setCachedLabel(null); onChange(''); }}
               className="rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
             >
               <X size={13} />
@@ -157,7 +159,7 @@ export default function EntityPicker<T>({
                     type="button"
                     role="option"
                     aria-selected={itemId === value}
-                    onClick={() => { onChange(itemId); setOpen(false); setTerm(''); }}
+                    onClick={() => { setCachedLabel({ id: itemId, label: getLabel(item) }); onChange(itemId); setOpen(false); setTerm(''); }}
                     className="flex w-full items-start gap-2 px-3 py-2 text-left text-sm hover:bg-primary-50"
                   >
                     <span className="min-w-0 flex-1">

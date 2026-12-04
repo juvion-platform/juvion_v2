@@ -41,10 +41,11 @@ describe('<PaymentsPage />', () => {
   it('lists the student open invoices in the allocation dropdown', async () => {
     renderWithProviders(<PaymentsPage />);
     fireEvent.click(await screen.findByRole('button', { name: /New Payment/i }));
-    // Select the student so the open-invoices query enables.
-    const studentSelect = (await screen.findAllByRole('combobox')).find((el) =>
-      Array.from((el as HTMLSelectElement).options).some((o) => /Select student/i.test(o.textContent || '')));
-    fireEvent.change(studentSelect as HTMLSelectElement, { target: { value: 's1' } });
+    // Select the student via searchable EntityPicker so the open-invoices query enables.
+    const studentBtn = await screen.findByRole('button', { name: /Search student by name or roll no\./i });
+    fireEvent.click(studentBtn);
+    const aliceOpt = await screen.findByRole('option', { name: /R1 — Alice/i });
+    fireEvent.click(aliceOpt);
 
     expect(await screen.findByRole('option', { name: /INV-1/ })).toBeInTheDocument();
   });

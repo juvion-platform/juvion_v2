@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listPayments, createPayment, updatePayment, deletePayment, listInvoices } from '../../services/finance';
 import { getStudent, listStudents } from '../../services/people';
 import DataTable from '../../components/ui/DataTable';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
+import EntityPicker from '../../components/ui/EntityPicker';
 import StudentFinanceReadinessCard from '../../components/StudentFinanceReadinessCard';
 import { FINANCE_ENFORCE_FEE_GUARDIAN } from '../../config/flags';
 import { Plus, Pencil, Trash2, ExternalLink } from 'lucide-react';
@@ -34,6 +35,9 @@ export default function PaymentsPage() {
   const { page, setPage, limit, setLimit, search, setSearch } = useListControls();
   const [studentFilter, setStudentFilter] = useState(searchParams.get('studentId') || '');
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
+  const deepLinkedInvoiceId = searchParams.get('invoiceId') || '';
+  const shouldAutoRecord = searchParams.get('record') === '1';
+  const autoOpenedRef = useRef(false);
   const [form, setForm] = useState(newForm);
 
   const vem = useViewEditMode<any>({
@@ -47,20 +51,45 @@ export default function PaymentsPage() {
       invoiceId: row.invoiceId || '',
       remarks: row.remarks || '',
     }),
-    onOpenCreate: () => setForm(newForm()),
-    onClose: () => setForm(newForm()),
+    onOpenCreate: () => setForm({
+      ...newForm(),
+      studentId: studentFilter || '',
+      invoiceId: deepLinkedInvoiceId || '',
+    }),
+    onClose: () => {
+      setForm(newForm());
+      if (searchParams.has('record') || searchParams.has('invoiceId')) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('record');
+        next.delete('invoiceId');
+        setSearchParams(next, { replace: true });
+      }
+    },
   });
+
+  useEffect(() => {
+    if (shouldAutoRecord && studentFilter && !autoOpenedRef.current && !vem.isOpen) {
+      autoOpenedRef.current = true;
+      vem.openForCreate();
+    }
+  }, [shouldAutoRecord, studentFilter, vem]);
 
   const { data, isLoading } = useQuery({
     queryKey: ['payments', page, studentFilter, statusFilter, limit, search],
     queryFn: () => listPayments(page, limit, studentFilter || undefined, statusFilter || undefined, search),
   });
-  const { data: students } = useQuery({ queryKey: ['students-all'], queryFn: () => listStudents(1, 100) });
   const { data: selectedStudent, isFetching: studentReadinessLoading } = useQuery({
     queryKey: ['student-finance-readiness', form.studentId],
     queryFn: () => getStudent(form.studentId),
     enabled: vem.isOpen && Boolean(form.studentId),
   });
+
+  const selectedStudentLabel = useMemo(() => {
+    if (!selectedStudent) return undefined;
+    const roll = selectedStudent.rollNumber ? `${selectedStudent.rollNumber} — ` : '';
+    const name = selectedStudent.personId?.name || selectedStudent.person?.name || '';
+    return `${roll}${name}`.trim() || undefined;
+  }, [selectedStudent]);
 
   // 007 — the student's open invoices, so a payment can be applied to one (default: oldest).
   const { data: invoiceData } = useQuery({
@@ -97,9 +126,20 @@ export default function PaymentsPage() {
     setSearchParams(params, { replace: true });
   }
 
-  const createMut = useMutation({ mutationFn: createPayment, onSuccess: () => { qc.invalidateQueries({ queryKey: ['payments'] }); vem.close(); } });
-  const updateMut = useMutation({ mutationFn: ({ id, data }: any) => updatePayment(id, data), onSuccess: () => { qc.invalidateQueries({ queryKey: ['payments'] }); vem.close(); } });
-  const deleteMut = useMutation({ mutationFn: deletePayment, onSuccess: () => { qc.invalidateQueries({ queryKey: ['payments'] }); } });
+  const invalidateFinanceQueries = () => {
+    qc.invalidateQueries({ queryKey: ['payments'] });
+    qc.invalidateQueries({ queryKey: ['open-invoices'] });
+    qc.invalidateQueries({ queryKey: ['invoices'] });
+    qc.invalidateQueries({ queryKey: ['finance'] });
+    qc.invalidateQueries({ queryKey: ['fee-dashboard'] });
+    qc.invalidateQueries({ queryKey: ['exam-fees-outstanding'] });
+    qc.invalidateQueries({ queryKey: ['exam-registrations'] });
+    qc.invalidateQueries({ queryKey: ['exam-dashboard'] });
+  };
+
+  const createMut = useMutation({ mutationFn: createPayment, onSuccess: () => { invalidateFinanceQueries(); vem.close(); } });
+  const updateMut = useMutation({ mutationFn: ({ id, data }: any) => updatePayment(id, data), onSuccess: () => { invalidateFinanceQueries(); vem.close(); } });
+  const deleteMut = useMutation({ mutationFn: deletePayment, onSuccess: () => { invalidateFinanceQueries(); } });
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -148,19 +188,20 @@ export default function PaymentsPage() {
       </div>
 
       <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-        <select value={studentFilter} onChange={(e) => {
-          const value = e.target.value;
-          setStudentFilter(value);
-          setPage(1);
-          syncSearch({ studentId: value, status: statusFilter });
-        }} className={inp}>
-          <option value="">All Students</option>
-          {(students?.items || []).map((s: any) => (
-            <option key={s._id} value={s._id}>
-              {s.person?.name || s.rollNumber || s._id}
-            </option>
-          ))}
-        </select>
+        <EntityPicker
+          queryKey={['finance-payments', 'filter-students']}
+          fetcher={(s) => listStudents(1, 25, undefined, s)}
+          value={studentFilter}
+          onChange={(value) => {
+            setStudentFilter(value);
+            setPage(1);
+            syncSearch({ studentId: value, status: statusFilter });
+          }}
+          getId={(s: any) => s._id}
+          getLabel={(s: any) => `${s.rollNumber || ''} — ${s.person?.name || 'Student'}`.replace(/^ — /, '')}
+          getHint={(s: any) => s.programme?.code}
+          placeholder="All Students (search name or roll no.)"
+        />
         <select value={statusFilter} onChange={(e) => {
           const value = e.target.value;
           setStatusFilter(value);
@@ -200,14 +241,20 @@ export default function PaymentsPage() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className={lbl}>Student * {!vem.isView && <Link to="/people" target="_blank" className={manageLink}>+ Manage <ExternalLink size={10} /></Link>}</label>
-                <select required value={form.studentId} onChange={e => setForm(f => ({ ...f, studentId: e.target.value, invoiceId: '' }))} className={inp}>
-                  <option value="">Select student</option>
-                  {(students?.items || []).map((s: any) => (
-                    <option key={s._id} value={s._id}>
-                      {s.person?.name || s.rollNumber || s._id}
-                    </option>
-                  ))}
-                </select>
+                <EntityPicker
+                  id="payment-student-picker"
+                  queryKey={['finance-payments', 'modal-students']}
+                  fetcher={(s) => listStudents(1, 25, undefined, s)}
+                  value={form.studentId}
+                  onChange={(id) => setForm(f => ({ ...f, studentId: id, invoiceId: '' }))}
+                  getId={(s: any) => s._id}
+                  getLabel={(s: any) => `${s.rollNumber || ''} — ${s.person?.name || 'Student'}`.replace(/^ — /, '')}
+                  getHint={(s: any) => s.programme?.code}
+                  fallbackLabel={selectedStudentLabel}
+                  placeholder="Search student by name or roll no.…"
+                  disabled={vem.isView || vem.isEdit}
+                  required
+                />
               </div>
               {vem.isEdit || vem.isView ? (
                 <div>
@@ -239,7 +286,7 @@ export default function PaymentsPage() {
                   )}
                 </div>
               )}
-              <div><label className={lbl}>Amount *</label><input required type="number" min={0} value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} className={inp} /></div>
+              <div><label className={lbl}>Amount *</label><input required type="number" min={1} step="0.01" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} className={inp} /></div>
               <div><label className={lbl}>Payment Mode *</label>
                 <select required value={form.paymentMode} onChange={e => setForm(f => ({ ...f, paymentMode: e.target.value }))} className={inp}>
                   {PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}

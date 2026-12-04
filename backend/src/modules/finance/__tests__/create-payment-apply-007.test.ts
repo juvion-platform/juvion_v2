@@ -109,4 +109,23 @@ describe('007 T7 — createPayment invoice application', () => {
     expect(r.status).toBe('success');
     expect(await StudentFeeAccount.countDocuments({ studentId: student._id })).toBe(0);
   });
+
+  it('rejects non-positive amount on invoice-linked payment BEFORE writing', async () => {
+    const { studentId, invoiceId } = await seedBilledStudent(1500);
+    await expect(
+      createPayment(cid, { studentId, amount: 0, paymentMode: 'cash', invoiceId }, 'admin'),
+    ).rejects.toThrow(/greater than zero/i);
+    expect(await Payment.countDocuments({ studentId })).toBe(0);
+  });
+
+  it('rejects duplicate transactionRef for the same invoice', async () => {
+    const { studentId, invoiceId } = await seedBilledStudent(1500);
+    await createPayment(cid, { studentId, amount: 500, paymentMode: 'upi', invoiceId, transactionRef: 'UPI-DUP-001' }, 'admin');
+    await expect(
+      createPayment(cid, { studentId, amount: 500, paymentMode: 'upi', invoiceId, transactionRef: 'UPI-DUP-001' }, 'admin'),
+    ).rejects.toThrow(/transaction reference already exists/i);
+    expect(await Payment.countDocuments({ studentId, invoiceId })).toBe(1);
+    const inv = await Invoice.findById(invoiceId).lean();
+    expect(inv?.status).toBe('partially_paid');
+  });
 });

@@ -31,6 +31,7 @@ import { Programme } from '../models/academic-structure/Programme';
 import { Course } from '../models/academic-ops/Course';
 import { Faculty } from '../models/people/Faculty';
 import { Person } from '../models/people/Person';
+import { Student } from '../models/people/Student';
 import { GradeTemplate } from '../models/academic-ops/GradeTemplate';
 import { ExamRoom } from '../models/academic-ops/ExamRoom';
 import { ExamCentreTemplate } from '../models/academic-ops/ExamCentreTemplate';
@@ -77,6 +78,7 @@ import {
   generateAnonymousScriptsForSession,
   allocateEvaluatorBundle,
   enterMarksBatch,
+  verifyMarksBatch,
 } from '../modules/academics/exam-evaluation-service';
 import { CondonationRequest } from '../models/academic-ops/CondonationRequest';
 import { AttendanceSummary } from '../models/academic-ops/AttendanceSummary';
@@ -95,7 +97,7 @@ import { loadPinnedSessionPolicy } from '../modules/academics/exam-policy-pin';
 import { generateOrRecoverExamFeeInvoice, reconcileSessionPayments } from '../modules/academics/exam-fee-service';
 import { createTimetableDraft, publishTimetableSchedule } from '../modules/academics/exam-timetable-service';
 import { allocateSessionCentres, generateSessionSeatingPlan, finalizeSeatingPlan } from '../modules/academics/exam-seating-service';
-import { generateSessionInvigilation, publishInvigilationRoster } from '../modules/academics/exam-invigilation-service';
+import { generateSessionInvigilation, publishInvigilationRoster, assignOrReplaceDuty } from '../modules/academics/exam-invigilation-service';
 import { generateSessionHallTickets, issueSessionHallTickets } from '../modules/academics/exam-hall-ticket-service';
 import { saveExamAttendanceDraft, issueBookletBundle, upsertExamAccommodation, decideExamAccommodation } from '../modules/academics/exam-operations-service';
 import { assertLocalUri } from './migrate-exam-sessions';
@@ -1739,6 +1741,234 @@ export async function runExamDemoSeed(opts: {
       } else {
         skipped.resultVersions += exRv;
         skipped.semesterResults += await SemesterResult.countDocuments({ collegeId, examSessionId: sessOpen._id });
+      }
+
+      // ── 12. Manual Testing Readiness Extension (strictly idempotent on EX-DEMO-*) ──
+      //   - Ensure active Regulations lacking a cieFormula get a valid 30-mark mid1 formula so computeCIE works
+      //   - Assign serial numbers from DEMO26-1001.. onto scripts lacking bookletSerialNumber
+      //   - Assign Dr. Lakshmi Prasad (faculty.cse@jit.edu.in / FAC004) to an invigilation duty,
+      //     a draft CS202 Question Paper (ready for PDF upload & submit), and a CS202 Evaluator Bundle
+      //   - Enter + maker-checker verify external marks for 23B01A0301 (all pass) & 24B01A0501 (1 fail/backlog)
+      //     whenever neither student has a computed SemesterResult yet, so Results -> Preview shows Ready >= 2
+      const regsMissingFormula = await Regulation.find({
+        collegeId,
+        $or: [{ 'cieFormula.components': { $exists: false } }, { 'cieFormula.components': { $size: 0 } }],
+      }).lean();
+      for (const reg of regsMissingFormula) {
+        await Regulation.updateOne(
+          {
+            _id: reg._id,
+            collegeId,
+            $or: [{ 'cieFormula.components': { $exists: false } }, { 'cieFormula.components': { $size: 0 } }],
+          },
+          {
+            $set: {
+              cieFormula: {
+                components: [{ type: 'mid1', maxMarks: 30, weight: 30, aggregation: 'best_of' }],
+                totalCIEMarks: 30,
+              },
+            },
+          },
+        );
+      }
+
+      const scriptsMissingSerial = await ExamScript.find({
+        collegeId,
+        examSessionId: sessOpen._id,
+        $or: [{ bookletSerialNumber: { $exists: false } }, { bookletSerialNumber: null }],
+      })
+        .sort({ dummyCode: 1 })
+        .limit(40)
+        .lean();
+      if (scriptsMissingSerial.length > 0) {
+        const demoBooklet = await ExamBooklet.findOne({ collegeId, examSessionId: sessOpen._id, seriesPrefix: 'DEMO26' }).lean();
+        const maxScript = await ExamScript.findOne({
+          collegeId,
+          examSessionId: sessOpen._id,
+          bookletSerialNumber: { $exists: true, $ne: null },
+        })
+          .sort({ bookletSerialNumber: -1 })
+          .select('bookletSerialNumber')
+          .lean();
+        let nextSeq = Math.max(demoBooklet?.serialStart ?? 1001, (maxScript?.bookletSerialNumber ?? 1000) + 1);
+        for (const sc of scriptsMissingSerial) {
+          await ExamScript.updateOne(
+            { _id: sc._id, collegeId, $or: [{ bookletSerialNumber: { $exists: false } }, { bookletSerialNumber: null }] },
+            {
+              $set: {
+                ...(demoBooklet ? { bookletId: demoBooklet._id, bookletSeriesPrefix: demoBooklet.seriesPrefix } : { bookletSeriesPrefix: 'DEMO26' }),
+                bookletSerialNumber: nextSeq,
+              },
+            },
+          );
+          nextSeq += 1;
+        }
+      }
+
+      const facLakshmi = await Faculty.findOne({ collegeId, employeeCode: 'FAC004', status: 'active' }).lean();
+      if (facLakshmi) {
+        const hasLakshmiDuty = await InvigilationRoster.exists({
+          collegeId,
+          examSessionId: sessOpen._id,
+          status: 'published',
+          'duties.facultyId': facLakshmi._id,
+        });
+        if (!hasLakshmiDuty) {
+          const pubRoster = await InvigilationRoster.findOne({ collegeId, examSessionId: sessOpen._id, status: 'published' }).lean();
+          const altRoom = allRooms[1]?.name ? `${allRooms[1]!.code} — ${allRooms[1]!.name}` : 'MAIN-101 — Lecture Hall 101';
+          if (pubRoster) {
+            await assignOrReplaceDuty(
+              collegeIdStr,
+              {
+                examScheduleId: String(pubRoster.examScheduleId),
+                roomName: altRoom,
+                newFacultyId: String(facLakshmi._id),
+                role: 'assistant',
+                reason: 'Manual testing scoped duty for Dr. Lakshmi Prasad (FAC004)',
+              },
+              actor,
+            ).catch(() => {});
+          }
+        }
+      }
+
+      const evalLakshmi = facLakshmi
+        ? await Evaluator.findOne({ collegeId, personId: facLakshmi.personId, status: 'active' }).lean()
+        : null;
+      const cs202Course = await Course.findOne({ collegeId, code: 'CS202' }).lean();
+      if (evalLakshmi && cs202Course) {
+        const hasLakshmiQp = await QuestionPaper.exists({
+          collegeId,
+          examSessionId: sessOpen._id,
+          setterEvaluatorId: evalLakshmi._id,
+        });
+        if (!hasLakshmiQp) {
+          const qpLak = await createQuestionPaperAssignment(
+            collegeIdStr,
+            {
+              examSessionId: String(sessOpen._id),
+              courseId: String(cs202Course._id),
+              title: `${cs202Course.code} — End-Semester Examination Paper (Setter Demo)`,
+              setCode: 'A',
+              maxMarks: 70,
+              durationMinutes: 180,
+              setterEvaluatorId: String(evalLakshmi._id),
+              setterName: evalLakshmi.name,
+            },
+            actor,
+          ).catch(() => null);
+          if (qpLak) created.questionPaperVaults += 1;
+        }
+
+        const hasLakshmiAlloc = await EvaluatorAllocation.exists({
+          collegeId,
+          examSessionId: sessOpen._id,
+          evaluatorId: evalLakshmi._id,
+        });
+        if (!hasLakshmiAlloc) {
+          const cs202Alloc = await allocateEvaluatorBundle(
+            collegeIdStr,
+            {
+              examSessionId: String(sessOpen._id),
+              courseId: String(cs202Course._id),
+              evaluatorId: String(evalLakshmi._id),
+              overrideConflict: true,
+              overrideReason: 'Manual testing scoped evaluator bundle for Dr. Lakshmi Prasad',
+            },
+            actor,
+          ).catch(() => null);
+          if (cs202Alloc) {
+            created.evaluatorAllocations += 1;
+            const allocScripts = await ExamScript.find({ collegeId, evaluatorAllocationId: cs202Alloc._id }).sort({ dummyCode: 1 }).limit(1).lean();
+            if (allocScripts[0]) {
+              const mkLak = await enterMarksBatch(
+                collegeIdStr,
+                {
+                  examSessionId: String(sessOpen._id),
+                  courseId: String(cs202Course._id),
+                  rows: [{ scriptId: String(allocScripts[0]._id), markStatus: 'present', marksObtained: 48, remarks: 'Demo initial script mark' }],
+                },
+                actor,
+                true,
+                'manual',
+              ).catch(() => ({ enteredCount: 0 }));
+              created.externalMarks += mkLak.enteredCount;
+            }
+          }
+        }
+      }
+
+      const examVerifierUser = await User.findOne({ collegeId, email: 'exam@jit.edu.in', isActive: true }).lean()
+        ?? await User.findOne({ collegeId, _id: { $ne: adminUser?._id }, role: { $in: ['staff', 'principal', 'admin'] }, isActive: true }).lean();
+      const verifierActor = {
+        userId: examVerifierUser?._id ? String(examVerifierUser._id) : undefined,
+        userName: examVerifierUser?.name || 'Controller of Examinations',
+      };
+
+      const readyCandidateSpecs: Array<{ rollNumber: string; scoresByCourse: Record<string, number> }> = [
+        { rollNumber: '23B01A0301', scoresByCourse: { ME401: 53, ME402: 52, ME403: 61 } },
+        { rollNumber: '24B01A0501', scoresByCourse: { CS301: 46, CS302: 59, CS303: 18 } },
+      ];
+      for (const spec of readyCandidateSpecs) {
+        const stuDoc = await Student.findOne({ collegeId, rollNumber: spec.rollNumber }).lean();
+        if (!stuDoc) continue;
+        const alreadyResult = await SemesterResult.exists({ collegeId, examSessionId: sessOpen._id, studentId: stuDoc._id });
+        if (alreadyResult) continue;
+
+        const codes = Object.keys(spec.scoresByCourse);
+        const courseDocs = await Course.find({ collegeId, code: { $in: codes } }).lean();
+        for (const cDoc of courseDocs) {
+          const existingMark = await ExternalMark.findOne({
+            collegeId,
+            examSessionId: sessOpen._id,
+            studentId: stuDoc._id,
+            courseId: cDoc._id,
+          }).lean();
+          let markId = existingMark?._id ? String(existingMark._id) : undefined;
+          if (!existingMark) {
+            const scriptDoc = await ExamScript.findOne({
+              collegeId,
+              examSessionId: sessOpen._id,
+              studentId: stuDoc._id,
+              courseId: cDoc._id,
+            }).lean();
+            if (!scriptDoc) continue;
+            const ent = await enterMarksBatch(
+              collegeIdStr,
+              {
+                examSessionId: String(sessOpen._id),
+                courseId: String(cDoc._id),
+                rows: [{
+                  scriptId: String(scriptDoc._id),
+                  markStatus: 'present',
+                  marksObtained: spec.scoresByCourse[cDoc.code]!,
+                  remarks: 'Ready-to-compute Phase 5 manual test demo mark',
+                }],
+              },
+              actor,
+              true,
+              'manual',
+            ).catch(() => ({ enteredCount: 0 }));
+            created.externalMarks += ent.enteredCount;
+            const createdMark = await ExternalMark.findOne({
+              collegeId,
+              examSessionId: sessOpen._id,
+              studentId: stuDoc._id,
+              courseId: cDoc._id,
+            }).lean();
+            markId = createdMark?._id ? String(createdMark._id) : undefined;
+          }
+          if (markId && verifierActor.userId && verifierActor.userId !== actor.userId) {
+            const curMark = await ExternalMark.findById(markId).lean();
+            if (curMark?.verificationStatus && ['submitted', 'draft'].includes(curMark.verificationStatus)) {
+              await verifyMarksBatch(
+                collegeIdStr,
+                { examSessionId: String(sessOpen._id), courseId: String(cDoc._id), markIds: [markId] },
+                verifierActor,
+              ).catch(() => {});
+            }
+          }
+        }
       }
     }
   }

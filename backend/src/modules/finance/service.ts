@@ -300,10 +300,25 @@ export async function createPayment(collegeId: string, data: any, who: string) {
   // student's balance so recording a payment reduces Accounts Receivable live.
   let targetInvoice: IInvoice | null = null;
   if (data.invoiceId) {
+    if (Number(data.amount) <= 0) {
+      throw new AppError(400, 'Payment amount must be greater than zero');
+    }
     targetInvoice = await Invoice.findOne({ _id: data.invoiceId, collegeId, studentId: data.studentId });
     if (!targetInvoice) throw new AppError(400, 'Invoice not found for this student');
     if (['initializing', 'cancelled', 'written_off'].includes(targetInvoice.status)) {
       throw new AppError(409, `Invoice with status "${targetInvoice.status}" cannot accept payment`);
+    }
+    const txRef = typeof data.transactionRef === 'string' ? data.transactionRef.trim() : '';
+    if (txRef) {
+      const dupTx = await Payment.exists({
+        collegeId,
+        invoiceId: targetInvoice._id,
+        transactionRef: txRef,
+        status: 'success',
+      });
+      if (dupTx) {
+        throw new AppError(409, 'A payment with this transaction reference already exists for this invoice');
+      }
     }
     // Overpayment guard, BEFORE writing the Payment. Sum prior successful payments.
     const [agg] = await Payment.aggregate([
@@ -569,12 +584,16 @@ export async function deleteFinePenalty(collegeId: string, id: string, who: stri
 
 // ═══ Invoices ═════════════════════════════════════════════
 
-export async function listInvoices(collegeId: string, page = 1, limit = 20, status?: string, studentId?: string, authScope?: AuthScope, semesterId?: string) {
+export async function listInvoices(collegeId: string, page = 1, limit = 20, status?: string, studentId?: string, authScope?: AuthScope, semesterId?: string, search?: string) {
   const filter: any = { collegeId };
   if (status) filter.status = status;
   if (studentId) filter.studentId = studentId;
   // Drill-down from the billing-history table.
   if (semesterId) filter.semesterId = semesterId;
+  if (search && search.trim()) {
+    const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.invoiceNumber = { $regex: escaped, $options: 'i' };
+  }
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
   return paginate(Invoice, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE] as any);
 }

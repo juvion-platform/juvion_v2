@@ -296,7 +296,17 @@ export async function listStudents(collegeId: string, page: number, limit: numbe
     { $lookup: { from: 'people', localField: 'feeResponsibleParent.personId', foreignField: '_id', as: 'feeResponsibleParentPerson' } },
     { $unwind: { path: '$feeResponsibleParentPerson', preserveNullAndEmptyArrays: true } },
   ];
-  if (search) pipeline.push({ $match: { 'person.name': { $regex: search, $options: 'i' } } });
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    pipeline.push({
+      $match: {
+        $or: [
+          { 'person.name': { $regex: escaped, $options: 'i' } },
+          { rollNumber: { $regex: escaped, $options: 'i' } },
+        ],
+      },
+    });
+  }
 
   const [items, countResult] = await Promise.all([
     Student.aggregate([...pipeline, { $sort: { createdAt: -1 } }, { $skip: skip }, { $limit: limit }]),

@@ -9,11 +9,13 @@ import {
   transitionSessionRegistration,
   getStudentAttemptHistory,
 } from '../../services/exams';
-import { listProgrammes, listDepartments } from '../../services/academics';
+import { listProgrammes, listDepartments, listCourseOfferings } from '../../services/academics';
+import { listStudents } from '../../services/people';
 import DataTable from '../../components/ui/DataTable';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
 import Pagination from '../../components/ui/Pagination';
+import EntityPicker from '../../components/ui/EntityPicker';
 import { usePermission } from '../../hooks/usePermission';
 import { confirmAction } from '../../stores/confirmStore';
 import { toast } from '../../stores/toastStore';
@@ -54,6 +56,8 @@ export default function ExamRegistrationsPage() {
     mode: 'cohort' as 'cohort' | 'individual' | 'backlog' | 'improvement',
     programmeId: '',
     departmentId: '',
+    studentId: '',
+    courseOfferingId: '',
     allowLateWindow: false,
   });
   const [previewData, setPreviewData] = useState<any>(null);
@@ -82,6 +86,45 @@ export default function ExamRegistrationsPage() {
     queryKey: ['academics', 'departments', 'dropdown'],
     queryFn: () => listDepartments(1, 50),
   });
+  const selectedBulkSession = (sessionsData?.items || []).find((s: any) => s._id === bulkForm.examSessionId);
+  const firstSessionSemId = selectedBulkSession?.semesterIds?.[0]?._id || selectedBulkSession?.semesterIds?.[0] || undefined;
+  const { data: offeringsData } = useQuery({
+    queryKey: ['academics', 'offerings', 'reg-modal', firstSessionSemId],
+    enabled: bulkOpen && bulkForm.mode === 'individual',
+    queryFn: () => listCourseOfferings(1, 100, firstSessionSemId),
+  });
+
+  function buildRegistrationPayload() {
+    if (bulkForm.mode === 'individual') {
+      if (bulkForm.courseOfferingId) {
+        return {
+          examSessionId: bulkForm.examSessionId,
+          mode: 'individual' as const,
+          entries: [
+            {
+              studentId: bulkForm.studentId,
+              courseOfferingId: bulkForm.courseOfferingId,
+              ...(firstSessionSemId ? { semesterId: String(firstSessionSemId) } : {}),
+            },
+          ],
+          allowLateWindow: bulkForm.allowLateWindow,
+        };
+      }
+      return {
+        examSessionId: bulkForm.examSessionId,
+        mode: 'individual' as const,
+        studentIds: [bulkForm.studentId],
+        allowLateWindow: bulkForm.allowLateWindow,
+      };
+    }
+    return {
+      examSessionId: bulkForm.examSessionId,
+      mode: bulkForm.mode,
+      ...(bulkForm.programmeId ? { programmeId: bulkForm.programmeId } : {}),
+      ...(bulkForm.departmentId ? { departmentId: bulkForm.departmentId } : {}),
+      allowLateWindow: bulkForm.allowLateWindow,
+    };
+  }
 
   const { data, isLoading } = useQuery({
     queryKey: ['exam-registrations', examSessionId, statusFilter, eligFilter, page],
@@ -102,27 +145,15 @@ export default function ExamRegistrationsPage() {
   });
 
   const previewMut = useMutation({
-    mutationFn: () =>
-      previewExamRegistrations({
-        examSessionId: bulkForm.examSessionId,
-        mode: bulkForm.mode,
-        ...(bulkForm.programmeId ? { programmeId: bulkForm.programmeId } : {}),
-        ...(bulkForm.departmentId ? { departmentId: bulkForm.departmentId } : {}),
-        allowLateWindow: bulkForm.allowLateWindow,
-      }),
+    meta: { silent: true, silentError: true },
+    mutationFn: () => previewExamRegistrations(buildRegistrationPayload()),
     onSuccess: (res) => setPreviewData(res),
     onError: (e: any) => toast.error(e?.response?.data?.error || 'Preview failed'),
   });
 
   const commitMut = useMutation({
-    mutationFn: () =>
-      commitExamRegistrations({
-        examSessionId: bulkForm.examSessionId,
-        mode: bulkForm.mode,
-        ...(bulkForm.programmeId ? { programmeId: bulkForm.programmeId } : {}),
-        ...(bulkForm.departmentId ? { departmentId: bulkForm.departmentId } : {}),
-        allowLateWindow: bulkForm.allowLateWindow,
-      }),
+    meta: { silent: true, silentError: true },
+    mutationFn: () => commitExamRegistrations(buildRegistrationPayload()),
     onSuccess: (res: any) => {
       toast.success(
         `Committed ${res.createdCount ?? 0} created, ${res.reactivatedCount ?? 0} reactivated, ${res.skippedCount ?? 0} skipped`,
@@ -136,6 +167,7 @@ export default function ExamRegistrationsPage() {
   });
 
   const transMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({
       id,
       action,
@@ -409,16 +441,58 @@ export default function ExamRegistrationsPage() {
               <select
                 value={bulkForm.mode}
                 onChange={(e) => {
-                  setBulkForm({ ...bulkForm, mode: e.target.value as any });
+                  setBulkForm({ ...bulkForm, mode: e.target.value as any, studentId: '', courseOfferingId: '' });
                   setPreviewData(null);
                 }}
                 className={inp}
               >
                 <option value="cohort">Cohort Enrollments (Regular)</option>
+                <option value="individual">Individual Student / Course</option>
                 <option value="backlog">Un-cleared Backlogs (Supplementary)</option>
                 <option value="improvement">Passed Grades (Improvement)</option>
               </select>
             </div>
+            {bulkForm.mode === 'individual' ? (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Student *</label>
+                  <EntityPicker
+                    id="individual-student-picker"
+                    queryKey={['exam-reg', 'students']}
+                    fetcher={(s) => listStudents(1, 25, undefined, s)}
+                    value={bulkForm.studentId}
+                    onChange={(id) => {
+                      setBulkForm((p) => ({ ...p, studentId: id }));
+                      setPreviewData(null);
+                    }}
+                    getId={(st: any) => st._id}
+                    getLabel={(st: any) => `${st.rollNumber || ''} — ${st.person?.name || 'Student'}`.replace(/^ — /, '')}
+                    getHint={(st: any) => st.programme?.code}
+                    placeholder="Search roll no. or name…"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Course / Offering (Optional)</label>
+                  <select
+                    aria-label="Course Offering"
+                    value={bulkForm.courseOfferingId}
+                    onChange={(e) => {
+                      setBulkForm((p) => ({ ...p, courseOfferingId: e.target.value }));
+                      setPreviewData(null);
+                    }}
+                    className={inp}
+                  >
+                    <option value="">All Eligible Session Courses</option>
+                    {(offeringsData?.items || []).map((o: any) => (
+                      <option key={o._id} value={o._id}>
+                        {o.courseId?.code || o.course?.code || 'COURSE'} — {o.courseId?.name || o.course?.name || o._id}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <>
             <div>
               <label className="block text-xs font-medium text-gray-700 mb-1">Programme (Optional)</label>
               <select
@@ -449,6 +523,8 @@ export default function ExamRegistrationsPage() {
                 ))}
               </select>
             </div>
+              </>
+            )}
           </div>
 
           <label className="inline-flex items-center gap-2 text-xs text-gray-700">
@@ -464,7 +540,7 @@ export default function ExamRegistrationsPage() {
             <button
               type="button"
               onClick={() => previewMut.mutate()}
-              disabled={!bulkForm.examSessionId || previewMut.isPending}
+              disabled={!bulkForm.examSessionId || (bulkForm.mode === 'individual' && !bulkForm.studentId) || previewMut.isPending}
               className="px-3.5 py-1.5 border border-primary-600 text-primary-700 rounded-lg text-xs font-medium hover:bg-primary-50 disabled:opacity-50"
             >
               {previewMut.isPending ? 'Evaluating Candidates...' : 'Preview Candidates'}

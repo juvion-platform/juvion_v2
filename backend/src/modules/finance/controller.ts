@@ -187,8 +187,8 @@ export async function deleteFinePenalty(req: AuthRequest, res: Response, next: N
 
 export async function listInvoices(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const { page, limit, status, studentId, semesterId } = req.query as any;
-    res.json(await service.listInvoices(req.collegeId!, Number(page) || 1, Number(limit) || 20, status, studentId, req.authScope, semesterId));
+    const { page, limit, status, studentId, semesterId, search } = req.query as any;
+    res.json(await service.listInvoices(req.collegeId!, Number(page) || 1, Number(limit) || 20, status, studentId, req.authScope, semesterId, search));
   } catch (err) { next(err); }
 }
 export async function getInvoice(req: AuthRequest, res: Response, next: NextFunction) {
