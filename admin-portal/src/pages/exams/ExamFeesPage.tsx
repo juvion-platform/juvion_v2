@@ -52,6 +52,7 @@ export default function ExamFeesPage() {
   });
 
   const previewMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => previewSessionExamFees({ examSessionId }),
     onSuccess: (res: any) => {
       setPreviewRows(res.items || []);
@@ -61,6 +62,7 @@ export default function ExamFeesPage() {
   });
 
   const generateMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => generateBulkSessionExamFees({ examSessionId }),
     onSuccess: (res: any) => {
       toast.success(
@@ -75,6 +77,7 @@ export default function ExamFeesPage() {
   });
 
   const reconcileMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => reconcileSessionPayments({ examSessionId }),
     onSuccess: (res: any) => {
       toast.success(`Reconciled ${res.clearedCount ?? 0} cleared student accounts`);
@@ -86,6 +89,7 @@ export default function ExamFeesPage() {
   });
 
   const waiverMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       applySessionFeeWaiver({
         examSessionId,

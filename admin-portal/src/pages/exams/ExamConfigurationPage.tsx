@@ -146,7 +146,7 @@ const ENTITIES: Record<string, EntityDescriptor> = {
     slug: 'question-papers',
     label: 'Question Paper Schemas',
     singularLabel: 'Question Paper Schema',
-    description: 'Structured paper blueprints (sections × questions × marks). Upload/moderation opens in Phase 4.',
+    description: 'Structured paper blueprints (sections × questions × marks). Confidential paper uploads, scrutiny, and release are managed in Question Papers.',
     icon: FileSpreadsheet,
     iconColor: 'bg-rose-50 text-rose-600',
     cardinality: 'paged',
@@ -231,6 +231,7 @@ function EntityCRUDPage({ entity }: { entity: EntityDescriptor }) {
   });
 
   const createMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (payload: Record<string, unknown>) => entity.create(payload),
     onSuccess: () => {
       toast.success(`${entity.label} created`);
@@ -242,6 +243,7 @@ function EntityCRUDPage({ entity }: { entity: EntityDescriptor }) {
   });
 
   const updateMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) => entity.update(id, payload),
     onSuccess: () => {
       toast.success(`${entity.label} updated`);
@@ -253,6 +255,7 @@ function EntityCRUDPage({ entity }: { entity: EntityDescriptor }) {
   });
 
   const deleteMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => entity.delete(id),
     onSuccess: () => {
       toast.success(`${entity.label} deleted`);

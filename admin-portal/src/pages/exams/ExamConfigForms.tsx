@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Trash2, AlertTriangle, Lock, Info } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Plus, Trash2, AlertTriangle, Lock, Info, ArrowDownWideNarrow } from 'lucide-react';
 import EntityPicker from '../../components/ui/EntityPicker';
 import { listCourses, listProgrammes, listRegulations } from '../../services/academics';
 import { listFaculty } from '../../services/people';
@@ -286,16 +287,20 @@ export function GradeTemplateForm({ initial, saving, onCancel, onSubmit }: FormP
   const [regulationId, setRegulationId] = useState(initial?.regulationId || '');
   const [status, setStatus] = useState(initial?.status || 'active');
   const [description, setDescription] = useState(initial?.description || '');
-  const [bands, setBands] = useState<Array<{ letter: string; minValue: number; gradePoint?: number; remark?: string }>>(
-    initial?.bands?.length
+  const [bands, setBands] = useState<Array<{ letter: string; minValue: number; gradePoint?: number; remark?: string }>>(() => {
+    const src = initial?.bands?.length
       ? initial.bands
       : [
           { letter: 'O', minValue: 90, gradePoint: 10, remark: 'Outstanding' },
           { letter: 'A+', minValue: 80, gradePoint: 9, remark: 'Excellent' },
           { letter: 'A', minValue: 70, gradePoint: 8, remark: 'Good' },
           { letter: 'F', minValue: 0, gradePoint: 0, remark: 'Fail' },
-        ],
-  );
+        ];
+    return [...src].sort((a, b) => Number(b.minValue) - Number(a.minValue));
+  });
+
+  const sortBandsDescending = () =>
+    setBands((prev) => [...prev].sort((a, b) => Number(b.minValue) - Number(a.minValue)));
 
   const { data: progsData } = useQuery({ queryKey: ['academics', 'programmes', 'cfg'], queryFn: () => listProgrammes(1, 50) });
   const { data: regsData } = useQuery({ queryKey: ['academics', 'regulations', 'cfg'], queryFn: () => listRegulations(1, 50) });
@@ -352,12 +357,14 @@ export function GradeTemplateForm({ initial, saving, onCancel, onSubmit }: FormP
           scheme,
           basis,
           ...(basis === 'marks' || maxMarks ? { maxMarks: Number(maxMarks) } : {}),
-          bands: bands.map((b) => ({
-            letter: b.letter.trim(),
-            minValue: Number(b.minValue),
-            ...(b.gradePoint !== undefined ? { gradePoint: Number(b.gradePoint) } : {}),
-            ...(b.remark?.trim() ? { remark: b.remark.trim() } : {}),
-          })),
+          bands: [...bands]
+            .sort((a, b) => Number(b.minValue) - Number(a.minValue))
+            .map((b) => ({
+              letter: b.letter.trim(),
+              minValue: Number(b.minValue),
+              ...(b.gradePoint !== undefined ? { gradePoint: Number(b.gradePoint) } : {}),
+              ...(b.remark?.trim() ? { remark: b.remark.trim() } : {}),
+            })),
           ...(programmeId ? { programmeId } : {}),
           ...(regulationId ? { regulationId } : {}),
           status,
@@ -426,15 +433,25 @@ export function GradeTemplateForm({ initial, saving, onCancel, onSubmit }: FormP
       {/* Grade Bands Editor */}
       <div className="border rounded-lg p-3 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-navy">Grade Bands</span>
+          <span className="text-xs font-semibold text-navy">Grade Bands (ordered highest → lowest minimum marks)</span>
           {!locked && (
-            <button
-              type="button"
-              onClick={() => setBands([...bands, { letter: '', minValue: 0, gradePoint: 0, remark: '' }])}
-              className="inline-flex items-center gap-1 text-xs text-primary-600 font-medium hover:underline"
-            >
-              <Plus size={13} /> Add Band
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={sortBandsDescending}
+                className="inline-flex items-center gap-1 text-xs text-gray-600 font-medium hover:text-navy"
+                title="Sort grade bands in descending order of minimum marks"
+              >
+                <ArrowDownWideNarrow size={13} /> Sort Descending
+              </button>
+              <button
+                type="button"
+                onClick={() => setBands([...bands, { letter: '', minValue: 0, gradePoint: 0, remark: '' }])}
+                className="inline-flex items-center gap-1 text-xs text-primary-600 font-medium hover:underline"
+              >
+                <Plus size={13} /> Add Band
+              </button>
+            </div>
           )}
         </div>
         <div className="grid grid-cols-12 gap-2 px-1 text-[11px] font-medium text-gray-500">
@@ -571,23 +588,43 @@ export function CentreTemplateForm({ initial, saving, onCancel, onSubmit }: Form
             <Plus size={13} /> Add Room
           </button>
         </div>
+        {rooms.length > 0 && (
+          <div className="hidden md:grid md:grid-cols-12 gap-2 px-1 text-[11px] font-medium text-gray-500">
+            <span className="col-span-6">Examination Room</span>
+            <span className="col-span-2">Invigilator Count</span>
+            <span className="col-span-3">Capacity Override</span>
+            <span className="col-span-1 text-right">Actions</span>
+          </div>
+        )}
         {rooms.map((r, i) => (
-          <div key={i} className="grid grid-cols-12 gap-2 items-center">
-            <select
-              value={r.examRoomId}
-              onChange={(e) => setRooms(rooms.map((row, idx) => idx === i ? { ...row, examRoomId: e.target.value } : row))}
-              className={`${inp} col-span-6`}
-            >
-              <option value="">Select Exam Room…</option>
-              {(roomsData?.items || []).map((rm: any) => (
-                <option key={rm._id} value={rm._id}>{rm.code} — {rm.name} (Cap {rm.capacity})</option>
-              ))}
-            </select>
-            <input type="number" min={0} placeholder="Invig." value={r.invigilatorCount} onChange={(e) => setRooms(rooms.map((row, idx) => idx === i ? { ...row, invigilatorCount: Number(e.target.value) } : row))} className={`${inp} col-span-2`} title="Invigilators" />
-            <input type="number" min={1} placeholder="Cap ovr." value={r.capacityOverride ?? ''} onChange={(e) => setRooms(rooms.map((row, idx) => idx === i ? { ...row, capacityOverride: e.target.value ? Number(e.target.value) : undefined } : row))} className={`${inp} col-span-3`} title="Capacity Override" />
-            <button type="button" onClick={() => setRooms(rooms.filter((_, idx) => idx !== i))} className="col-span-1 p-1 text-red-500 hover:bg-red-50 rounded">
-              <Trash2 size={14} />
-            </button>
+          <div key={i} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center border md:border-0 rounded p-2 md:p-0">
+            <div className="md:col-span-6">
+              <span className="block md:hidden text-[11px] font-medium text-gray-500 mb-0.5">Examination Room</span>
+              <select
+                aria-label={`Examination Room row ${i + 1}`}
+                value={r.examRoomId}
+                onChange={(e) => setRooms(rooms.map((row, idx) => idx === i ? { ...row, examRoomId: e.target.value } : row))}
+                className={inp}
+              >
+                <option value="">Select Exam Room…</option>
+                {(roomsData?.items || []).map((rm: any) => (
+                  <option key={rm._id} value={rm._id}>{rm.code} — {rm.name} (Cap {rm.capacity})</option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <span className="block md:hidden text-[11px] font-medium text-gray-500 mb-0.5">Invigilator Count</span>
+              <input aria-label={`Invigilator Count row ${i + 1}`} type="number" min={0} placeholder="Invigilators" value={r.invigilatorCount} onChange={(e) => setRooms(rooms.map((row, idx) => idx === i ? { ...row, invigilatorCount: Number(e.target.value) } : row))} className={inp} title="Invigilator Count" />
+            </div>
+            <div className="md:col-span-3">
+              <span className="block md:hidden text-[11px] font-medium text-gray-500 mb-0.5">Capacity Override</span>
+              <input aria-label={`Capacity Override row ${i + 1}`} type="number" min={1} placeholder="Optional override" value={r.capacityOverride ?? ''} onChange={(e) => setRooms(rooms.map((row, idx) => idx === i ? { ...row, capacityOverride: e.target.value ? Number(e.target.value) : undefined } : row))} className={inp} title="Capacity Override" />
+            </div>
+            <div className="md:col-span-1 flex justify-end">
+              <button type="button" onClick={() => setRooms(rooms.filter((_, idx) => idx !== i))} className="p-1.5 text-red-500 hover:bg-red-50 rounded" aria-label={`Remove room row ${i + 1}`} title="Remove room">
+                <Trash2 size={14} />
+              </button>
+            </div>
           </div>
         ))}
         {dupRoom && <div className="text-xs text-red-600">{dupRoom}</div>}
@@ -653,9 +690,14 @@ export function QuestionPaperSchemaForm({ initial, saving, onCancel, onSubmit }:
       }}
       className="space-y-4"
     >
-      <div className="flex items-center gap-2 bg-sky-50 border border-sky-200 rounded-lg p-2.5 text-xs text-sky-800">
-        <Info size={14} className="shrink-0" />
-        <span>This configures question-paper structural blueprints only. Confidential paper uploads, setter assignments, and moderation arrive in Phase 4.</span>
+      <div className="flex items-start justify-between gap-3 bg-sky-50 border border-sky-200 rounded-lg p-2.5 text-xs text-sky-800">
+        <div className="flex items-start gap-2">
+          <Info size={14} className="shrink-0 mt-0.5" />
+          <span>This configures structural question-paper blueprints (sections, question counts, and marks). Encrypted question paper uploads, setter assignments, scrutiny, moderation, and controlled release are managed in Question Papers.</span>
+        </div>
+        <Link to="/exams/question-papers" className="shrink-0 font-semibold text-primary-700 hover:underline whitespace-nowrap">
+          Open Question Papers →
+        </Link>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -726,16 +768,44 @@ export function QuestionPaperSchemaForm({ initial, saving, onCancel, onSubmit }:
             <Plus size={13} /> Add Section
           </button>
         </div>
+        {sections.length > 0 && (
+          <div className="hidden md:grid md:grid-cols-12 gap-2 px-1 text-[11px] font-medium text-gray-500">
+            <span className="col-span-3">Section Name</span>
+            <span className="col-span-2">Number of Questions</span>
+            <span className="col-span-2">Marks per Question</span>
+            <span className="col-span-2">Rubric / Cognitive Level</span>
+            <span className="col-span-2">Internal Choice</span>
+            <span className="col-span-1 text-right">Actions</span>
+          </div>
+        )}
         {sections.map((s, i) => (
-          <div key={i} className="grid grid-cols-12 gap-2 items-center text-xs">
-            <input required placeholder="Section" value={s.name} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, name: e.target.value } : r))} className={`${inp} col-span-3`} />
-            <input required type="number" min={1} placeholder="Qs" value={s.questionCount} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, questionCount: Number(e.target.value) } : r))} className={`${inp} col-span-2`} title="Questions" />
-            <input required type="number" min={0} placeholder="Marks/Q" value={s.marksPerQuestion} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, marksPerQuestion: Number(e.target.value) } : r))} className={`${inp} col-span-2`} title="Marks per question" />
-            <input placeholder="Rubric" value={s.rubricTag || ''} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, rubricTag: e.target.value } : r))} className={`${inp} col-span-2`} />
-            <label className="col-span-2 flex items-center gap-1"><input type="checkbox" checked={s.internalChoice} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, internalChoice: e.target.checked } : r))} /> Choice</label>
-            {sections.length > 1 && (
-              <button type="button" onClick={() => setSections(sections.filter((_, idx) => idx !== i))} className="col-span-1 p-1 text-red-500 hover:bg-red-50 rounded"><Trash2 size={14} /></button>
-            )}
+          <div key={i} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-xs border md:border-0 rounded p-2 md:p-0">
+            <div className="md:col-span-3">
+              <span className="block md:hidden text-[11px] font-medium text-gray-500 mb-0.5">Section Name</span>
+              <input required aria-label={`Section Name row ${i + 1}`} placeholder="Section Name" value={s.name} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, name: e.target.value } : r))} className={inp} />
+            </div>
+            <div className="md:col-span-2">
+              <span className="block md:hidden text-[11px] font-medium text-gray-500 mb-0.5">Number of Questions</span>
+              <input required aria-label={`Number of Questions row ${i + 1}`} type="number" min={1} placeholder="Qs" value={s.questionCount} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, questionCount: Number(e.target.value) } : r))} className={inp} title="Number of Questions" />
+            </div>
+            <div className="md:col-span-2">
+              <span className="block md:hidden text-[11px] font-medium text-gray-500 mb-0.5">Marks per Question</span>
+              <input required aria-label={`Marks per Question row ${i + 1}`} type="number" min={0} placeholder="Marks/Q" value={s.marksPerQuestion} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, marksPerQuestion: Number(e.target.value) } : r))} className={inp} title="Marks per Question" />
+            </div>
+            <div className="md:col-span-2">
+              <span className="block md:hidden text-[11px] font-medium text-gray-500 mb-0.5">Rubric / Cognitive Level</span>
+              <input aria-label={`Rubric / Cognitive Level row ${i + 1}`} placeholder="Rubric / Level" value={s.rubricTag || ''} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, rubricTag: e.target.value } : r))} className={inp} />
+            </div>
+            <label className="md:col-span-2 flex items-center gap-1.5">
+              <input type="checkbox" aria-label={`Internal Choice row ${i + 1}`} checked={s.internalChoice} onChange={(e) => setSections(sections.map((r, idx) => idx === i ? { ...r, internalChoice: e.target.checked } : r))} />
+              <span className="md:hidden">Internal Choice</span>
+              <span className="hidden md:inline">Choice</span>
+            </label>
+            <div className="md:col-span-1 flex justify-end">
+              {sections.length > 1 && (
+                <button type="button" onClick={() => setSections(sections.filter((_, idx) => idx !== i))} className="p-1.5 text-red-500 hover:bg-red-50 rounded" aria-label={`Remove section row ${i + 1}`} title="Remove section"><Trash2 size={14} /></button>
+              )}
+            </div>
           </div>
         ))}
         {marksMismatch && <div className="text-xs text-red-600">{marksMismatch}</div>}

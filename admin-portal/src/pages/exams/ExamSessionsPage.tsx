@@ -214,6 +214,7 @@ export default function ExamSessionsPage() {
       : null;
 
   const createMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: createExamSession,
     onSuccess: () => {
       toast.success('Examination session created');
@@ -225,6 +226,7 @@ export default function ExamSessionsPage() {
   });
 
   const updateMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) => updateExamSession(id, payload),
     onSuccess: () => {
       toast.success('Draft session updated');
@@ -237,6 +239,7 @@ export default function ExamSessionsPage() {
   });
 
   const transitionMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ id, targetStatus }: { id: string; targetStatus: string }) => transitionExamSession(id, targetStatus),
     onSuccess: (updated: any) => {
       toast.success(`Session transitioned to ${updated.status?.replace('_', ' ')}`);
@@ -249,6 +252,7 @@ export default function ExamSessionsPage() {
   });
 
   const deleteMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: deleteExamSession,
     onSuccess: () => {
       toast.success('Draft session deleted');

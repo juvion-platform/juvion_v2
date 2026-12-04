@@ -133,6 +133,7 @@ export default function ExamResultsPage() {
   };
 
   const previewMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => previewSessionResults({ examSessionId: activeSessionId, allowSubmittedMarks }),
     onSuccess: (res) => {
       setPreviewData(res);
@@ -142,6 +143,7 @@ export default function ExamResultsPage() {
   });
 
   const computeMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => computeSessionResults({ examSessionId: activeSessionId }),
     onSuccess: (res) => {
       toast.success(`Computed ${res.processedCount} result(s) (policy v${res.policyVersion}); ${res.skippedLocked.length} locked skipped`);
@@ -152,6 +154,7 @@ export default function ExamResultsPage() {
   });
 
   const transitionMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: async () => {
       if (!transitionModal) return;
       if (transitionModal.mode === 'dept_verify') {
@@ -176,6 +179,7 @@ export default function ExamResultsPage() {
   });
 
   const correctMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => correctPublishedResult(correctTarget._id, { reason: correctReason }),
     onSuccess: (res) => {
       toast.success(`Created ResultVersion v${res.resultVersion?.version} — queued for re-approval and republication`);

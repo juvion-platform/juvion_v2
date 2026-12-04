@@ -59,6 +59,7 @@ export default function ExamInvigilationPage() {
   const facultyList = facData?.items || [];
 
   const genMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       generateSessionInvigilation({
         examSessionId: activeSessionId,
@@ -73,6 +74,7 @@ export default function ExamInvigilationPage() {
   });
 
   const assignMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       assignOrReplaceDuty({
         examScheduleId: assignModal.examScheduleId,
@@ -91,6 +93,7 @@ export default function ExamInvigilationPage() {
   });
 
   const pubMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => publishInvigilationRoster(id, { notifyFaculty: true }),
     onSuccess: () => {
       toast.success('Invigilation roster published');

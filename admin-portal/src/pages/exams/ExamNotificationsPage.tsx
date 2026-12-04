@@ -81,6 +81,7 @@ export default function ExamNotificationsPage() {
   });
 
   const saveMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       editing
         ? updateExamNotificationDraft(editing._id, {
@@ -110,6 +111,7 @@ export default function ExamNotificationsPage() {
   });
 
   const approveMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => approveExamNotification(id, 'Approved from Examination Portal'),
     onSuccess: () => {
       toast.success('Notification approved for Juvi publication');
@@ -119,6 +121,7 @@ export default function ExamNotificationsPage() {
   });
 
   const publishMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => publishExamNotificationToJuvi(id),
     onSuccess: (res: any) => {
       toast.success(

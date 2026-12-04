@@ -100,6 +100,7 @@ export default function ExamEvaluationPage() {
   };
 
   const genScriptsMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => generateAnonymousScripts({ examSessionId: sessionId, courseId: courseId || undefined }),
     onSuccess: (res) => {
       toast.success(`Anonymous scripts synced: ${res.createdCount} created, ${res.existingCount} existing`);
@@ -109,6 +110,7 @@ export default function ExamEvaluationPage() {
   });
 
   const allocMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       allocateEvaluatorBundle({
         examSessionId: sessionId,
@@ -129,6 +131,7 @@ export default function ExamEvaluationPage() {
   });
 
   const saveMarksMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: async () => {
       const targetScripts = (scriptsData?.items || []).filter((s: any) => draftScores[s._id]);
       if (targetScripts.length === 0) throw new Error('Enter at least one mark change first');
@@ -155,6 +158,7 @@ export default function ExamEvaluationPage() {
   });
 
   const previewImportMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => previewMarksSpreadsheet(sessionId, courseId, importFile!),
     onSuccess: (res) => {
       setImportPreview(res);
@@ -164,6 +168,7 @@ export default function ExamEvaluationPage() {
   });
 
   const commitImportMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => commitMarksSpreadsheet(sessionId, courseId, importFile!),
     onSuccess: (res) => {
       toast.success(`Imported ${res.enteredCount} mark(s) from spreadsheet`);
@@ -175,6 +180,7 @@ export default function ExamEvaluationPage() {
   });
 
   const verifyMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => verifyMarksBatch({ examSessionId: sessionId, courseId }),
     onSuccess: (res) => {
       toast.success(`Verified ${res.verifiedCount} mark record(s) (maker-checker enforced)`);
@@ -184,6 +190,7 @@ export default function ExamEvaluationPage() {
   });
 
   const moderateMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => moderateMarksBatch({ examSessionId: sessionId, courseId, graceDelta: Number(graceDelta), reason: modReason }),
     onSuccess: (res) => {
       toast.success(`Moderated ${res.moderatedCount} mark(s) (raw marks preserved)`);
@@ -194,6 +201,7 @@ export default function ExamEvaluationPage() {
   });
 
   const lockMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => lockCourseSessionMarks({ examSessionId: sessionId, courseId }),
     onSuccess: (res) => {
       toast.success(`Locked ${res.lockedCount} verified mark(s)`);
@@ -203,6 +211,7 @@ export default function ExamEvaluationPage() {
   });
 
   const unlockCorrectMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       unlockOrCorrectLockedMark(correctTarget._id, {
         action: correctAction,

@@ -63,6 +63,7 @@ export default function ExamHallTicketsPage() {
   });
 
   const genMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => generateSessionHallTickets({ examSessionId: activeSessionId, issueImmediately: false }),
     onSuccess: (res: any) => {
       toast.success(`Generated ${res.generatedCount} draft hall ticket(s) (${res.skippedCount} skipped/already issued)`);
@@ -73,6 +74,7 @@ export default function ExamHallTicketsPage() {
   });
 
   const issueMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => issueSessionHallTickets({ examSessionId: activeSessionId }),
     onSuccess: (res: any) => {
       if (res.blockedCount > 0) {
@@ -87,6 +89,7 @@ export default function ExamHallTicketsPage() {
   });
 
   const actionMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       reasonModal.mode === 'revoke'
         ? revokeSessionHallTicket(reasonModal.id, reasonModal.reason)
@@ -100,6 +103,7 @@ export default function ExamHallTicketsPage() {
   });
 
   const verifyMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => verifyPublicHallTicket(verifyToken),
     onSuccess: (res) => setVerifyResult(res),
     onError: (e: any) => setVerifyResult({ valid: false, status: 'error', message: e?.response?.data?.error || 'Verification failed' }),

@@ -96,6 +96,7 @@ export default function ExamEligibilityPage() {
   const { data: semData } = useQuery({ queryKey: ['academics', 'semesters', 'dd'], enabled: condOpen, queryFn: () => listSemesters(1, 50) });
 
   const verifyMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => verifySessionEligibility({ examSessionId }),
     onSuccess: (res: any) => {
       toast.success(
@@ -108,6 +109,7 @@ export default function ExamEligibilityPage() {
   });
 
   const exceptionMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ registrationId, reason }: { registrationId: string; reason: string }) =>
       grantRegistrationException(registrationId, reason),
     onSuccess: () => {
@@ -119,6 +121,7 @@ export default function ExamEligibilityPage() {
   });
 
   const submitCondMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => submitSessionCondonation(condForm),
     onSuccess: () => {
       toast.success('Condonation request submitted');
@@ -130,6 +133,7 @@ export default function ExamEligibilityPage() {
   });
 
   const reviewCondMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ id, decision, reviewRemarks }: { id: string; decision: 'approved' | 'rejected'; reviewRemarks?: string }) =>
       reviewSessionCondonation(id, { decision, reviewRemarks }),
     onSuccess: () => {

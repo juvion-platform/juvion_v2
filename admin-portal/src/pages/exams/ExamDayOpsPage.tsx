@@ -125,6 +125,7 @@ export default function ExamDayOpsPage() {
   });
 
   const saveAttMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       saveExamAttendanceDraft({
         examScheduleId: activeScheduleId,
@@ -141,6 +142,7 @@ export default function ExamDayOpsPage() {
   });
 
   const finalizeAttMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => finalizeExamAttendance({ examScheduleId: activeScheduleId }),
     onSuccess: () => {
       toast.success('Attendance finalized & locked');
@@ -150,6 +152,7 @@ export default function ExamDayOpsPage() {
   });
 
   const corrAttMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => correctExamAttendance(activeScheduleId, { studentId: corrModal.studentId, toStatus: corrModal.toStatus, reason: corrModal.reason }),
     onSuccess: () => {
       toast.success('Post-finalization correction recorded cleanly');
@@ -160,6 +163,7 @@ export default function ExamDayOpsPage() {
   });
 
   const reportIncMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => reportExamIncident({ examSessionId: activeSessionId, examScheduleId: activeScheduleId, ...incForm }),
     onSuccess: () => {
       toast.success('Confidential incident report logged');
@@ -170,6 +174,7 @@ export default function ExamDayOpsPage() {
   });
 
   const reviewIncMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       reviewExamIncident(revIncModal.id, {
         status: revIncModal.status,
@@ -185,6 +190,7 @@ export default function ExamDayOpsPage() {
   });
 
   const issueBkMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       issueBookletBundle({
         examSessionId: activeSessionId,
@@ -203,6 +209,7 @@ export default function ExamDayOpsPage() {
   });
 
   const recordUsageBkMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => {
       const nums = Array.from(
         new Set(
@@ -239,6 +246,7 @@ export default function ExamDayOpsPage() {
   });
 
   const reconcileBkMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => reconcileBookletBundle(bkReconcileModal.id, bkReconcileModal.notes.trim() || undefined),
     onSuccess: () => {
       toast.success('Booklet bundle reconciled');
@@ -249,6 +257,7 @@ export default function ExamDayOpsPage() {
   });
 
   const saveAccMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       upsertExamAccommodation({
         examSessionId: activeSessionId,
@@ -267,6 +276,7 @@ export default function ExamDayOpsPage() {
   });
 
   const decideAccMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ id, decision }: { id: string; decision: 'approved' | 'rejected' }) =>
       decideExamAccommodation(id, { decision, reason: `${decision} from operations console` }),
     onSuccess: () => {

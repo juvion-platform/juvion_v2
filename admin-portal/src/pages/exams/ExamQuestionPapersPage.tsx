@@ -95,6 +95,7 @@ export default function ExamQuestionPapersPage() {
   };
 
   const createMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       createQuestionPaper({
         examSessionId: form.examSessionId || sessionId,
@@ -117,6 +118,7 @@ export default function ExamQuestionPapersPage() {
   });
 
   const uploadMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => uploadQuestionPaperFile(uploadTarget._id, selectedFile!),
     onSuccess: () => {
       toast.success('Confidential paper encrypted & stored privately');
@@ -128,6 +130,7 @@ export default function ExamQuestionPapersPage() {
   });
 
   const submitMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (qpId: string) => submitQuestionPaper(qpId, 'Submitted for scrutiny'),
     onSuccess: () => {
       toast.success('Question paper submitted for scrutiny');
@@ -137,6 +140,7 @@ export default function ExamQuestionPapersPage() {
   });
 
   const workflowMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: async () => {
       if (!actionModal) return;
       const { qp, mode } = actionModal;
@@ -158,6 +162,7 @@ export default function ExamQuestionPapersPage() {
   });
 
   const approveMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (qpId: string) => approveQuestionPaper(qpId, 'Approved by Examination Approval Authority'),
     onSuccess: () => {
       toast.success('Question paper approved');

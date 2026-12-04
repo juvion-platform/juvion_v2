@@ -44,6 +44,7 @@ export default function FacultyExamDutiesPage() {
   });
 
   const qpUploadMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ id, file }: { id: string; file: File }) => uploadQuestionPaperFile(id, file),
     onSuccess: () => {
       toast.success('Question paper uploaded to encrypted vault');
@@ -53,6 +54,7 @@ export default function FacultyExamDutiesPage() {
   });
 
   const qpSubmitMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => submitQuestionPaper(id, 'Submitted by assigned setter'),
     onSuccess: () => {
       toast.success('Question paper submitted for scrutiny');
@@ -62,6 +64,7 @@ export default function FacultyExamDutiesPage() {
   });
 
   const saveMaskedMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: async () => {
       const target = (myScriptsData?.items || []).filter((s: any) => maskedDrafts[s._id]);
       if (target.length === 0) throw new Error('Enter at least one script mark');
@@ -117,6 +120,7 @@ export default function FacultyExamDutiesPage() {
   });
 
   const saveMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       saveExamAttendanceDraft({
         examScheduleId: activeScheduleId!,
@@ -134,6 +138,7 @@ export default function FacultyExamDutiesPage() {
   });
 
   const finalizeMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => finalizeExamAttendance({ examScheduleId: activeScheduleId! }),
     onSuccess: () => {
       toast.success('Exam attendance sheet finalized & locked');

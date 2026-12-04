@@ -63,6 +63,7 @@ export default function ExamCentresSeatingPage() {
   });
 
   const allocMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       allocateSessionCentres({
         examSessionId: activeSessionId,
@@ -79,6 +80,7 @@ export default function ExamCentresSeatingPage() {
   });
 
   const releaseMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => releaseSessionCentre(id),
     onSuccess: () => {
       toast.success('Centre allocation released');
@@ -88,6 +90,7 @@ export default function ExamCentresSeatingPage() {
   });
 
   const genSeatingMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       generateSessionSeatingPlan({
         examSessionId: activeSessionId,
@@ -106,6 +109,7 @@ export default function ExamCentresSeatingPage() {
   });
 
   const swapMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () => swapSeatingAssignments(swapForm),
     onSuccess: () => {
       toast.success('Seats swapped successfully');
@@ -117,6 +121,7 @@ export default function ExamCentresSeatingPage() {
   });
 
   const finalizeMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => finalizeSeatingPlan(id),
     onSuccess: () => {
       toast.success('Seating plan finalized and published');

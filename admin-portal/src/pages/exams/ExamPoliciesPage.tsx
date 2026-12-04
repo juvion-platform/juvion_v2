@@ -294,6 +294,7 @@ export default function ExamPoliciesPage() {
   const effectiveForm = vForm ?? baselineForm;
 
   const createPolicyMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: createExamPolicy,
     onSuccess: (created: any) => {
       toast.success('Examination policy v1 (draft) created');
@@ -306,6 +307,7 @@ export default function ExamPoliciesPage() {
   });
 
   const saveDraftMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ policyId, versionId, payload }: { policyId: string; versionId: string; payload: Record<string, unknown> }) =>
       updateExamPolicyVersion(policyId, versionId, payload),
     onSuccess: (updated: any) => {
@@ -319,6 +321,7 @@ export default function ExamPoliciesPage() {
   });
 
   const nextVersionMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ policyId, cloneFromVersionId }: { policyId: string; cloneFromVersionId?: string }) =>
       createNextPolicyVersion(policyId, { cloneFromVersionId }),
     onSuccess: (ver: any) => {
@@ -331,6 +334,7 @@ export default function ExamPoliciesPage() {
   });
 
   const publishMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ policyId, versionId }: { policyId: string; versionId: string }) =>
       publishExamPolicyVersion(policyId, versionId),
     onSuccess: (ver: any) => {
@@ -344,6 +348,7 @@ export default function ExamPoliciesPage() {
   });
 
   const archiveMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: archiveExamPolicy,
     onSuccess: () => {
       toast.success('Policy retired');
@@ -354,6 +359,7 @@ export default function ExamPoliciesPage() {
   });
 
   const deleteMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: deleteExamPolicy,
     onSuccess: () => {
       toast.success('Draft policy deleted');
@@ -381,9 +387,11 @@ export default function ExamPoliciesPage() {
     return (gradeTplsData?.items || []).find((t: any) => t._id === effectiveForm.gradeTemplateId) ?? null;
   }, [gradeTplsData, effectiveForm?.gradeTemplateId]);
 
-  const previewBands = currentVersion?.status !== 'draft'
+  const rawPreviewBands = currentVersion?.status !== 'draft'
     ? currentVersion?.gradeTemplateSnapshot?.bands || []
     : selectedLiveTpl?.bands || currentVersion?.gradeTemplateSnapshot?.bands || [];
+  const previewBands = [...rawPreviewBands].sort((a: any, b: any) => Number(b.minValue) - Number(a.minValue));
+  const existingDraftVersion = (policyDetail?.versions || []).find((v: any) => v.status === 'draft');
 
   function saveDraftChanges() {
     if (!selectedPolicyId || !currentVersion || !effectiveForm || weightInvalid || thresholdInvalid) return;
@@ -748,9 +756,14 @@ export default function ExamPoliciesPage() {
                 {canCreate && policyDetail.status !== 'retired' && (
                   <button
                     type="button"
-                    disabled={nextVersionMut.isPending}
+                    disabled={nextVersionMut.isPending || Boolean(existingDraftVersion)}
+                    title={
+                      existingDraftVersion
+                        ? `Draft v${existingDraftVersion.version} already exists — edit or publish it before creating another draft version.`
+                        : 'Create a new editable draft version (v+1)'
+                    }
                     onClick={() => nextVersionMut.mutate({ policyId: policyDetail._id, cloneFromVersionId: currentVersion._id })}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 border border-indigo-300 bg-indigo-50 text-indigo-800 rounded-lg text-xs font-medium hover:bg-indigo-100"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 border border-indigo-300 bg-indigo-50 text-indigo-800 rounded-lg text-xs font-medium hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Copy size={13} /> Create Version n+1
                   </button>
@@ -776,7 +789,22 @@ export default function ExamPoliciesPage() {
                 <Lock size={14} className="shrink-0" />
                 <span>
                   Version v{currentVersion.version} is <strong>{currentVersion.status}</strong>
-                  {currentVersion.isReferencedBySession ? ' and referenced by an examination session' : ''}. It is read-only to preserve historical examination integrity; click <strong>Create Version n+1</strong> to draft changes.
+                  {currentVersion.isReferencedBySession ? ' and referenced by an examination session' : ''}. It is read-only to preserve historical examination integrity;{' '}
+                  {existingDraftVersion ? (
+                    <>
+                      switch to{' '}
+                      <button
+                        type="button"
+                        onClick={() => selectVersionForEditor(existingDraftVersion)}
+                        className="font-semibold text-indigo-700 underline hover:text-indigo-900"
+                      >
+                        Draft v{existingDraftVersion.version}
+                      </button>{' '}
+                      to continue editing or publish before creating another version.
+                    </>
+                  ) : (
+                    <>click <strong>Create Version n+1</strong> to draft changes.</>
+                  )}
                 </span>
               </div>
             )}

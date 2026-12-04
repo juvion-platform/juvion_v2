@@ -84,6 +84,7 @@ export default function ExamTimetablePage() {
   const { data: roomsData } = useQuery({ queryKey: ['exam-rooms', 'dd'], queryFn: () => listExamRooms(1, 50) });
 
   const createDraftMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       createTimetableDraft({
         examSessionId,
@@ -103,6 +104,7 @@ export default function ExamTimetablePage() {
   });
 
   const autoGenMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       autoGenerateTimetableDrafts({
         examSessionId,
@@ -121,6 +123,7 @@ export default function ExamTimetablePage() {
   });
 
   const approveMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => approveTimetableSchedule(id),
     onSuccess: () => {
       toast.success('Schedule approved');
@@ -130,6 +133,7 @@ export default function ExamTimetablePage() {
   });
 
   const publishMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: (id: string) => publishTimetableSchedule(id),
     onSuccess: () => {
       toast.success('Schedule published');
@@ -140,6 +144,7 @@ export default function ExamTimetablePage() {
   });
 
   const reviseMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: () =>
       revisePublishedTimetable(reviseRow._id, {
         ...(reviseForm.date ? { date: new Date(`${reviseForm.date}T00:00:00Z`).toISOString() } : {}),
@@ -158,6 +163,7 @@ export default function ExamTimetablePage() {
   });
 
   const cancelMut = useMutation({
+    meta: { silent: true, silentError: true },
     mutationFn: ({ id, reason }: { id: string; reason: string }) => cancelTimetableSchedule(id, reason),
     onSuccess: () => {
       toast.success('Schedule cancelled & reservation slot released');
