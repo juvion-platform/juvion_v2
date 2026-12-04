@@ -432,8 +432,11 @@ export function GradeTemplateForm({ initial, saving, onCancel, onSubmit }: FormP
 
       {/* Grade Bands Editor */}
       <div className="border rounded-lg p-3 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-navy">Grade Bands (ordered highest → lowest minimum marks)</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="text-xs font-semibold text-navy">Grade Bands</span>
+            <span className="text-[11px] text-gray-500">Ordered highest → lowest minimum marks</span>
+          </div>
           {!locked && (
             <div className="flex items-center gap-3">
               <button
