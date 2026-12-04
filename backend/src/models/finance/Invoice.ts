@@ -18,6 +18,11 @@ export interface IInvoice extends Document {
    * `fee-billing-service` sets it; every other invoice creator leaves it undefined.
    */
   isSemesterInstallment?: boolean;
+  /** 012 Phase 2 — session-scoped exam fee identity (student, session, feeKind). */
+  examSessionId?: Schema.Types.ObjectId;
+  examFeeKind?: 'regular' | 'supplementary' | 'improvement' | 'condonation';
+  isActiveExamInvoice?: boolean;
+  idempotencyKey?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -29,10 +34,14 @@ const schema = new Schema<IInvoice>({
   items: [{ description: String, amount: Number }],
   totalAmount: { type: Number, required: true },
   dueDate: { type: Date, required: true },
-  status: { type: String, enum: ['draft', 'generated', 'sent', 'partially_paid', 'paid', 'overdue', 'disputed', 'confirmed', 'written_off', 'cancelled'], default: 'draft' },
+  status: { type: String, enum: ['initializing', 'draft', 'generated', 'sent', 'partially_paid', 'paid', 'overdue', 'disputed', 'confirmed', 'written_off', 'cancelled'], default: 'draft' },
   issuedDate: { type: Date, default: Date.now },
   examType: { type: String },
   semesterId: { type: Schema.Types.ObjectId, ref: 'Semester' },
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
+  examFeeKind: { type: String, enum: ['regular', 'supplementary', 'improvement', 'condonation'] },
+  isActiveExamInvoice: { type: Boolean },
+  idempotencyKey: { type: String },
   feeAgreementId: { type: Schema.Types.ObjectId, ref: 'FeeAgreement' },
   netPayable: { type: Number },
   scholarshipAllocated: { type: Number, default: 0 },
@@ -59,6 +68,18 @@ schema.index(
       isSemesterInstallment: true,
       studentId: { $type: 'objectId' },
       semesterId: { $type: 'objectId' },
+    },
+  },
+);
+schema.index(
+  { collegeId: 1, studentId: 1, examSessionId: 1, examFeeKind: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      isActiveExamInvoice: true,
+      studentId: { $type: 'objectId' },
+      examSessionId: { $type: 'objectId' },
+      examFeeKind: { $type: 'string' },
     },
   },
 );

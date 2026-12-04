@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, UserPlus, Users, GraduationCap, IndianRupee,
   Briefcase, Heart, Building2, TrendingUp, Shield, Landmark,
-  Settings, Bot, ChevronLeft, Menu, BookOpen, LogOut, ArrowLeftRight, ChevronDown, ChevronRight, Database, Megaphone
+  Settings, Bot, ChevronLeft, Menu, BookOpen, LogOut, ArrowLeftRight, ChevronDown, ChevronRight, Database, Megaphone, ClipboardList
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuthStore } from '../stores/authStore';
 import GlobalSearch from '../components/search/GlobalSearch';
+import { hasExamBranchAccess, type PermissionChecker } from '../lib/examPermissions';
 
 /**
  * Nav item shape. `children` makes an entry an expandable group (e.g. Finance);
@@ -32,6 +33,8 @@ interface NavItem {
    * which no persona's module list names.
    */
   crossCutting?: boolean;
+  /** Optional fine-grained check (e.g. AC7.1 sub-domain write/approve for Examination Branch). */
+  visibleWhen?: (hasPermission: PermissionChecker) => boolean;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -40,6 +43,37 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/admissions', icon: UserPlus, label: 'Admissions', iconColor: 'text-emerald-400', module: 'admissions' },
   { to: '/people', icon: Users, label: 'People', iconColor: 'text-blue-400', module: 'people' },
   { to: '/academics', icon: GraduationCap, label: 'Academics', iconColor: 'text-amber-400', module: 'academics' },
+  {
+    to: '/exams',
+    icon: ClipboardList,
+    label: 'Examination Branch',
+    iconColor: 'text-indigo-400',
+    module: 'academics',
+    visibleWhen: hasExamBranchAccess,
+    children: [
+      { to: '/exams/overview', label: 'Overview' },
+      { label: 'Planning', section: true },
+      { to: '/exams/sessions', label: 'Examination Sessions' },
+      { to: '/exams/policies', label: 'Examination Policies' },
+      { to: '/exams/notifications', label: 'Notifications' },
+      { to: '/exams/timetable', label: 'Timetables' },
+      { label: 'Candidates & Fees', section: true },
+      { to: '/exams/registrations', label: 'Registrations' },
+      { to: '/exams/eligibility', label: 'Eligibility & Condonation' },
+      { to: '/exams/fees', label: 'Exam Fees' },
+      { to: '/exams/hall-tickets', label: 'Hall Tickets' },
+      { label: 'Operations', section: true },
+      { to: '/exams/seating', label: 'Centres & Seating' },
+      { to: '/exams/invigilation', label: 'Invigilation' },
+      { to: '/exams/operations', label: 'Exam-Day Operations' },
+      { label: 'Evaluation', section: true },
+      { to: '/exams/question-papers', label: 'Question Papers' },
+      { to: '/exams/evaluation', label: 'Evaluation & Marks' },
+      { to: '/exams/results', label: 'Results Management' },
+      { label: 'Setup', section: true },
+      { to: '/exams/configuration', label: 'Configuration' },
+    ],
+  },
   {
     to: '/finance',
     icon: IndianRupee,
@@ -72,10 +106,15 @@ export function getVisibleNavItems(
   items: NavItem[],
   canRead: (module: string) => boolean,
   accessibleModules?: string[],
+  hasPermission?: PermissionChecker,
 ): NavItem[] {
+  const checker: PermissionChecker =
+    hasPermission ?? ((mod) => canRead(mod));
+
   return items.filter((item) => {
     if (!item.module) return true;
     if (!canRead(item.module)) return false;
+    if (item.visibleWhen && !item.visibleWhen(checker)) return false;
     if (accessibleModules && accessibleModules.length > 0) {
       return item.crossCutting === true || accessibleModules.includes(item.module);
     }
@@ -108,6 +147,7 @@ export default function DashboardLayout() {
     NAV_ITEMS,
     (m) => hasPermission(m, 'read'),
     user?.accessibleModules,
+    hasPermission,
   );
 
   // Auto-expand any group whose `to` is a prefix of the current URL. Keeps the
@@ -291,7 +331,7 @@ export default function DashboardLayout() {
 
                 {collapsed && flyoutGroup === to && (
                   <div className="absolute left-full top-0 z-50 ml-1 w-56 rounded-lg border border-white/10 py-1.5 shadow-xl"
-                       style={{ background: 'linear-gradient(180deg, rgb(var(--c-navy-dark)) 0%, rgb(var(--c-navy)) 100%)' }}>
+                    style={{ background: 'linear-gradient(180deg, rgb(var(--c-navy-dark)) 0%, rgb(var(--c-navy)) 100%)' }}>
                     <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-500">
                       {label}
                     </p>

@@ -5,6 +5,7 @@ import DashboardLayout from './layouts/DashboardLayout';
 import ErrorBoundary from './components/ErrorBoundary';
 import SessionWatcher from './components/SessionWatcher';
 import RequirePermission from './components/RequirePermission';
+import RequireExamBranchAccess from './components/RequireExamBranchAccess';
 
 const Login = lazy(() => import('./pages/Login'));
 const CollegeSelector = lazy(() => import('./pages/CollegeSelector'));
@@ -13,6 +14,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Admissions = lazy(() => import('./pages/Admissions'));
 const People = lazy(() => import('./pages/People'));
 const Academics = lazy(() => import('./pages/Academics'));
+const Exams = lazy(() => import('./pages/Exams'));
 const Finance = lazy(() => import('./pages/Finance'));
 const HR = lazy(() => import('./pages/HR'));
 const Welfare = lazy(() => import('./pages/Welfare'));
@@ -113,6 +115,7 @@ export default function App() {
           <Route path="/admissions/*" element={gated('admissions', <Admissions />)} />
           <Route path="/people/*" element={gated('people', <People />)} />
           <Route path="/academics/*" element={gated('academics', <Academics />)} />
+          <Route path="/exams/*" element={<RequireExamBranchAccess>{renderLazyPage(<Exams />)}</RequireExamBranchAccess>} />
           <Route path="/finance/*" element={gated('finance', <Finance />)} />
           <Route path="/hr/*" element={gated('hr', <HR />)} />
           <Route path="/welfare/*" element={gated('welfare', <Welfare />)} />

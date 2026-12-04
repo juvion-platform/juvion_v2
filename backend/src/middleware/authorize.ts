@@ -17,7 +17,28 @@ import { getListContext } from '../shared/request-context';
  *
  * When RBAC_ENFORCE env var is 'false', acts as a pass-through (gradual rollout).
  */
+
+/**
+ * 012 — modules whose routes all declare a sub-domain, so a sub-domain-scoped
+ * policy meeting an undeclared route is a gap rather than a vocabulary the route
+ * never opted into: refuse it. `modules/academics/__tests__/routes-registry.test.ts`
+ * holds every academics route to a declaration.
+ */
+export const FAIL_CLOSED_MODULES: ReadonlySet<RbacModule> = new Set<RbacModule>(['academics']);
+
+/** What a route declared, readable off the middleware for registry tests. */
+export interface RbacTag { module: RbacModule; action: RbacAction | '*'; subDomain?: string; dynamic?: boolean }
+
+export function tagRbac<T extends object>(fn: T, tag: RbacTag): T {
+  Object.defineProperty(fn, 'rbac', { value: tag, enumerable: false });
+  return fn;
+}
+
 export function authorize<M extends RbacModule>(module: M, action: RbacAction | '*', opts?: { subDomain?: SubDomainOf<M> }) {
+  return tagRbac(authorizeHandler(module, action, opts), { module, action, subDomain: opts?.subDomain });
+}
+
+function authorizeHandler<M extends RbacModule>(module: M, action: RbacAction | '*', opts?: { subDomain?: SubDomainOf<M> }) {
   return async (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: 'Not authenticated' });
@@ -63,6 +84,11 @@ export function authorize<M extends RbacModule>(module: M, action: RbacAction | 
         if (!allowed.includes(opts.subDomain)) {
           return res.status(403).json({ error: 'Access denied for this resource' });
         }
+      }
+      // 012 — the upgrade path above, taken for Academics: every route declares
+      // its sub-domain, so a scoped policy on an undeclared route fails closed.
+      if (!opts?.subDomain && policy.scope?.subDomain && FAIL_CLOSED_MODULES.has(module)) {
+        return res.status(403).json({ error: 'Access denied for this resource' });
       }
 
       // Resolve department and person IDs for scope enforcement

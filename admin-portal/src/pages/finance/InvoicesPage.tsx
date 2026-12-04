@@ -6,17 +6,30 @@ import DataTable from '../../components/ui/DataTable';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
 import StudentFinanceReadinessCard from '../../components/StudentFinanceReadinessCard';
-import { Plus, Pencil, Trash2 } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { Plus, Pencil, Trash2, CreditCard } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useViewEditMode } from '../../hooks/useViewEditMode';
 import { confirmAction } from '../../stores/confirmStore';
 import Pagination from '../../components/ui/Pagination';
 import { useListControls } from '../../hooks/useListControls';
 import SearchInput from '../../components/ui/SearchInput';
+import EntityPicker from '../../components/ui/EntityPicker';
 
 const TYPES = ['fee', 'hostel', 'transport', 'other'] as const;
-const STATUSES = ['draft', 'issued', 'paid', 'overdue', 'cancelled'] as const;
-const STATUS_COLOR: Record<string, string> = { draft: 'default', issued: 'info', paid: 'success', overdue: 'danger', cancelled: 'warning' };
+const STATUSES = ['draft', 'generated', 'sent', 'issued', 'partially_paid', 'paid', 'overdue', 'cancelled', 'written_off', 'disputed'] as const;
+const OPEN_PAYMENT_STATUSES = ['draft', 'generated', 'sent', 'issued', 'partially_paid', 'overdue'];
+const STATUS_COLOR: Record<string, string> = {
+  draft: 'default',
+  generated: 'info',
+  sent: 'info',
+  issued: 'info',
+  partially_paid: 'warning',
+  paid: 'success',
+  overdue: 'danger',
+  cancelled: 'warning',
+  written_off: 'default',
+  disputed: 'danger',
+};
 const inp = "w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-primary-200 focus:border-primary-400 outline-none disabled:bg-gray-50 disabled:text-gray-700 disabled:cursor-default";
 const lbl = "block text-sm font-medium text-gray-700 mb-1";
 
@@ -24,6 +37,7 @@ const emptyForm = { invoiceNumber: '', studentId: '', type: 'fee', totalAmount: 
 
 export default function InvoicesPage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { page, setPage, limit, setLimit, search, setSearch } = useListControls();
   const [studentFilter, setStudentFilter] = useState(searchParams.get('studentId') || '');
@@ -52,16 +66,21 @@ export default function InvoicesPage() {
     queryKey: ['invoices', page, statusFilter, studentFilter, limit, search, semesterFilter],
     queryFn: () => listInvoices(page, limit, statusFilter || undefined, studentFilter || undefined, search, semesterFilter || undefined),
   });
-  const { data: studentsData } = useQuery({ queryKey: ['students-list'], queryFn: () => listStudents(1, 100) });
   const { data: selectedStudent, isFetching: studentReadinessLoading } = useQuery({
     queryKey: ['student-finance-readiness', form.studentId],
     queryFn: () => getStudent(form.studentId),
     enabled: vem.isOpen && Boolean(form.studentId),
   });
 
-  const students = studentsData?.items || [];
   const financeBlocked = useMemo(() => Boolean(form.studentId) && Boolean(selectedStudent) && !selectedStudent.feeResponsibleParentId, [form.studentId, selectedStudent]);
   const financeReadinessPending = Boolean(form.studentId) && studentReadinessLoading;
+
+  const selectedStudentLabel = useMemo(() => {
+    if (!selectedStudent) return undefined;
+    const roll = selectedStudent.rollNumber ? `${selectedStudent.rollNumber} — ` : '';
+    const name = selectedStudent.personId?.name || selectedStudent.person?.name || '';
+    return `${roll}${name}`.trim() || undefined;
+  }, [selectedStudent]);
 
   function syncSearch(next: { studentId?: string; status?: string }) {
     const params = new URLSearchParams();
@@ -107,20 +126,47 @@ export default function InvoicesPage() {
     quickUpdateMut.mutate({ id: row._id, data: payload });
   }
 
-  function studentLabel(s: any) {
-    return s.person?.name || s.rollNumber || s._id;
-  }
-
   const columns = [
     { key: 'invoiceNumber', label: 'Invoice #', render: (r: any) => <span className="font-medium text-navy">{r.invoiceNumber}</span> },
     { key: 'studentId', label: 'Student', render: (r: any) => r.studentId?.personId?.name || r.studentId?.rollNumber || '—' },
     { key: 'type', label: 'Type', render: (r: any) => <Badge variant="info">{r.type}</Badge> },
-    { key: 'totalAmount', label: 'Total', render: (r: any) => `₹${Number(r.totalAmount).toLocaleString()}` },
+    { key: 'totalAmount', label: 'Total / Net', render: (r: any) => {
+      const net = Number(r.netPayable ?? r.totalAmount);
+      const gross = Number(r.totalAmount);
+      return (
+        <div>
+          <span className="font-medium">₹{net.toLocaleString()}</span>
+          {net < gross && <span className="block text-[11px] text-emerald-700">Waived from ₹{gross.toLocaleString()}</span>}
+        </div>
+      );
+    }},
     { key: 'dueDate', label: 'Due Date', render: (r: any) => r.dueDate ? new Date(r.dueDate).toLocaleDateString() : '-' },
-    { key: 'status', label: 'Status', render: (r: any) => <Badge variant={STATUS_COLOR[r.status] || 'default'}>{r.status}</Badge> },
-    { key: 'actions', label: '', render: (r: any) => (
+    { key: 'status', label: 'Status', render: (r: any) => (
+      <div className="flex items-center gap-1.5">
+        <Badge variant={STATUS_COLOR[r.status] || 'default'}>{r.status}</Badge>
+        {r.examSessionId && <Badge variant="purple">Exam</Badge>}
+      </div>
+    )},
+    { key: 'actions', label: '', render: (r: any) => {
+      const sid = r.studentId?._id || r.studentId || '';
+      const isExamManaged = Boolean(r.examSessionId);
+      const canRecordPayment = Boolean(sid) && OPEN_PAYMENT_STATUSES.includes(r.status);
+      return (
       <div className="flex flex-wrap justify-end gap-1">
-        {r.status === 'draft' && (
+        {canRecordPayment && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(`/finance/fee-management/payments?studentId=${sid}&invoiceId=${r._id}&record=1`);
+            }}
+            className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-100"
+            title="Record payment against this invoice"
+          >
+            <CreditCard size={12} /> Record Payment
+          </button>
+        )}
+        {!isExamManaged && r.status === 'draft' && (
           <>
             <button onClick={(e) => { e.stopPropagation(); quickTransition(r, 'issued'); }} disabled={quickUpdateMut.isPending} className="rounded-md bg-sky-50 px-2 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50">
               Issue
@@ -130,7 +176,7 @@ export default function InvoicesPage() {
             </button>
           </>
         )}
-        {(r.status === 'issued' || r.status === 'overdue') && (
+        {!isExamManaged && (r.status === 'issued' || r.status === 'overdue') && (
           <>
             <button onClick={(e) => { e.stopPropagation(); quickTransition(r, 'paid'); }} disabled={quickUpdateMut.isPending} className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">
               Mark paid
@@ -142,10 +188,15 @@ export default function InvoicesPage() {
             )}
           </>
         )}
-        <button onClick={(e) => { e.stopPropagation(); vem.openForEdit(r); }} className="p-1 rounded hover:bg-amber-50" title="Edit"><Pencil size={15} className="text-amber-500" /></button>
-        <button onClick={(e) => { e.stopPropagation(); void confirmAction({ title: 'Delete this invoice?', tone: 'danger', confirmLabel: 'Delete' }).then((__c) => { if (__c.confirmed) { deleteMut.mutate(r._id); } }) }} className="p-1 rounded hover:bg-red-50" title="Delete"><Trash2 size={15} className="text-red-500" /></button>
+        {!isExamManaged && (
+          <>
+            <button onClick={(e) => { e.stopPropagation(); vem.openForEdit(r); }} className="p-1 rounded hover:bg-amber-50" title="Edit"><Pencil size={15} className="text-amber-500" /></button>
+            <button onClick={(e) => { e.stopPropagation(); void confirmAction({ title: 'Delete this invoice?', tone: 'danger', confirmLabel: 'Delete' }).then((__c) => { if (__c.confirmed) { deleteMut.mutate(r._id); } }) }} className="p-1 rounded hover:bg-red-50" title="Delete"><Trash2 size={15} className="text-red-500" /></button>
+          </>
+        )}
       </div>
-    )},
+      );
+    }},
   ];
 
   return (
@@ -175,15 +226,20 @@ export default function InvoicesPage() {
       )}
 
       <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-        <select value={studentFilter} onChange={(e) => {
-          const value = e.target.value;
-          setStudentFilter(value);
-          setPage(1);
-          syncSearch({ studentId: value, status: statusFilter });
-        }} className={inp}>
-          <option value="">All Students</option>
-          {students.map((s: any) => <option key={s._id} value={s._id}>{studentLabel(s)}</option>)}
-        </select>
+        <EntityPicker
+          queryKey={['finance-invoices', 'filter-students']}
+          fetcher={(s) => listStudents(1, 25, undefined, s)}
+          value={studentFilter}
+          onChange={(value) => {
+            setStudentFilter(value);
+            setPage(1);
+            syncSearch({ studentId: value, status: statusFilter });
+          }}
+          getId={(s: any) => s._id}
+          getLabel={(s: any) => `${s.rollNumber || ''} — ${s.person?.name || 'Student'}`.replace(/^ — /, '')}
+          getHint={(s: any) => s.programme?.code}
+          placeholder="All Students (search name or roll no.)"
+        />
         <select value={statusFilter} onChange={(e) => {
           const value = e.target.value;
           setStatusFilter(value);
@@ -223,10 +279,18 @@ export default function InvoicesPage() {
             <div className="grid grid-cols-2 gap-4">
               <div><label className={lbl}>Invoice Number *</label><input required value={form.invoiceNumber} onChange={e => setForm(f => ({ ...f, invoiceNumber: e.target.value }))} className={inp} /></div>
               <div><label className={lbl}>Student</label>
-                <select value={form.studentId} onChange={e => setForm(f => ({ ...f, studentId: e.target.value }))} className={inp}>
-                  <option value="">None</option>
-                  {students.map((s: any) => <option key={s._id} value={s._id}>{studentLabel(s)}</option>)}
-                </select>
+                <EntityPicker
+                  queryKey={['finance-invoices', 'modal-students']}
+                  fetcher={(s) => listStudents(1, 25, undefined, s)}
+                  value={form.studentId}
+                  onChange={(id) => setForm(f => ({ ...f, studentId: id }))}
+                  getId={(s: any) => s._id}
+                  getLabel={(s: any) => `${s.rollNumber || ''} — ${s.person?.name || 'Student'}`.replace(/^ — /, '')}
+                  getHint={(s: any) => s.programme?.code}
+                  fallbackLabel={selectedStudentLabel}
+                  placeholder="None (optional — search student)"
+                  disabled={vem.isView}
+                />
               </div>
               <div><label className={lbl}>Type *</label>
                 <select required value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))} className={inp}>

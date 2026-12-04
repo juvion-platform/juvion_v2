@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearCollections, setupMongo, teardownMongo } from '../../../../__tests__/helpers/mongoMemory';
 import { JuviAccount } from '../../../../models/juvi/JuviAccount';
@@ -26,7 +26,8 @@ import {
  * the default 22:00–07:00 quiet hours, so a scheduled row is due in the same pass.
  */
 
-const NOW = new Date('2026-11-10T04:00:00.000Z');
+const NOW = new Date();
+NOW.setUTCHours(4, 0, 0, 0);
 const oid = () => new Types.ObjectId();
 
 /** Records every message it is handed, so "no push" is assertable as well as "this push". */
@@ -60,8 +61,8 @@ const rows = (collegeId: Types.ObjectId) => NotificationDelivery.find({ collegeI
 
 beforeAll(async () => { await setupMongo(); });
 afterAll(async () => { await teardownMongo(); });
-beforeEach(() => { registerNotificationConsumers(); });
-afterEach(async () => { await clearCollections(); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); registerNotificationConsumers(); });
+afterEach(async () => { vi.useRealTimers(); await clearCollections(); });
 
 describe('account-deletion notification (011 T10)', () => {
   it('expands to exactly one Important row addressed to that account', async () => {

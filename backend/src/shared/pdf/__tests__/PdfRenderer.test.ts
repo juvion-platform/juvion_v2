@@ -279,4 +279,122 @@ describe('PdfRenderer', () => {
       expect(r).toBeInstanceOf(PdfRenderer);
     });
   });
+
+  describe('table wrapping, columnWidths, pagination, and footer safety', () => {
+    function countPages(buf: Buffer): number {
+      const s = buf.toString('latin1');
+      // Match individual page objects ("/Type /Page" not followed by "s", i.e. exclude "/Type /Pages")
+      const matches = s.match(/\/Type\s*\/Page(?![a-zA-Z])/g);
+      return matches ? matches.length : 0;
+    }
+
+    it('keeps short timetable + footer on a single page without footer triggering extra blank pages', async () => {
+      const buf = await newRenderer()
+        .header({ title: 'Juvion Institute of Technology — Examination Timetable', subtitle: 'EX-DEMO-2026S1-REG' })
+        .keyValueBlock([
+          { label: 'Session Code', value: 'EX-DEMO-2026S1-REG' },
+          { label: 'Exam Window', value: '2026-12-22 to 2027-01-06' },
+        ])
+        .table({
+          title: 'Scheduled Examination Papers',
+          headers: ['Date', 'Time', 'Course', 'Venue / Room', 'Status', 'Rev'],
+          columnWidths: [68, 74, 145, 106, 70, 32],
+          columnAligns: ['left', 'left', 'left', 'left', 'center', 'center'],
+          fontSize: 9,
+          rows: [
+            ['2026-12-22', '09:30–12:30', 'CE101 — Engineering Graphics', 'EX-DEMO-LAB01 — DEMO Computing Lab-01', 'SCHEDULED', 'v1'],
+            ['2026-12-24', '09:30–12:30', 'CE102 — Civil Engineering Materials', 'EX-DEMO-LH101 — DEMO Lecture Hall LH-101', 'SCHEDULED', 'v1'],
+            ['2026-12-26', '09:30–12:30', 'CE103 — Engineering Chemistry', 'EX-DEMO-MB101 — Main Block 101', 'DRAFT', 'v1'],
+          ],
+        })
+        .footer({ left: 'Generated 2026-12-04', right: 'Juvion ERP Examination Branch' })
+        .build();
+
+      expect(countPages(buf)).toBe(1);
+      expect(bufferContains(buf, 'CE101')).toBe(true);
+      expect(bufferContains(buf, 'Generated 2026-12-04')).toBe(true);
+      expect(bufferContains(buf, 'Juvion ERP Examination Branch')).toBe(true);
+    });
+
+    it('grows row height dynamically when course and venue names wrap across multiple lines', async () => {
+      const shortBuf = await newRenderer()
+        .table({
+          headers: ['Date', 'Course', 'Venue'],
+          columnWidths: [70, 160, 120],
+          fontSize: 9,
+          rows: [['2026-12-22', 'CS101', 'Room 1']],
+        })
+        .build();
+
+      const wrappedBuf = await newRenderer()
+        .table({
+          headers: ['Date', 'Course', 'Venue'],
+          columnWidths: [70, 160, 120],
+          fontSize: 9,
+          rows: [[
+            '2026-12-22',
+            'CS409 — Advanced Distributed Cloud Systems, Fault Tolerance & Consensus Algorithms',
+            'EX-DEMO-LH101 — Main Academic Complex Ground Floor Lecture Hall LH-101 North Wing',
+          ]],
+        })
+        .build();
+
+      // Extract horizontal divider Y values from PDF path operations ("x y m ... l")
+      const extractDividerYs = (buf: Buffer): number[] => {
+        const s = buf.toString('latin1');
+        const ys: number[] = [];
+        const re = /\n50\s+([0-9.]+)\s+m\s+545\.[0-9]+\s+([0-9.]+)\s+l\s+S/g;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(s)) !== null) {
+          ys.push(parseFloat(m[1]!));
+        }
+        return ys;
+      };
+
+      const shortYs = extractDividerYs(shortBuf);
+      const wrappedYs = extractDividerYs(wrappedBuf);
+      // Header bottom divider + 1 row bottom divider
+      expect(shortYs.length).toBe(2);
+      expect(wrappedYs.length).toBe(2);
+      // In PDF coords (origin bottom-left), lower divider Y means taller row on the page
+      const shortRowDelta = Math.abs(shortYs[0]! - shortYs[1]!);
+      const wrappedRowDelta = Math.abs(wrappedYs[0]! - wrappedYs[1]!);
+      expect(wrappedRowDelta).toBeGreaterThan(shortRowDelta * 2);
+    });
+
+    it('paginates multi-page timetables cleanly, repeats headers on each page, and leaves no blank trailing page', async () => {
+      const rows = Array.from({ length: 28 }, (_, idx) => [
+        `2026-12-${String((idx % 20) + 10).padStart(2, '0')}`,
+        '09:30–12:30',
+        `CS${301 + idx} — Long Course Title Module ${idx + 1} with Extended Syllabus Description`,
+        `BLOCK-A-LH${101 + idx} — Multi-line Auditorium Wing ${idx + 1}`,
+        idx % 3 === 0 ? 'DRAFT' : 'SCHEDULED',
+        `v${(idx % 3) + 1}`,
+      ]);
+
+      const buf = await newRenderer()
+        .header({ title: 'Multi-Page Examination Timetable', subtitle: 'EX-MULTI-2026' })
+        .table({
+          title: 'Scheduled Examination Papers',
+          headers: ['Date', 'Time', 'Course', 'Venue / Room', 'Status', 'Rev'],
+          columnWidths: [68, 74, 145, 106, 70, 32],
+          fontSize: 9,
+          rows,
+        })
+        .footer({ left: 'Generated 2026-12-04', right: 'Juvion ERP Examination Branch' })
+        .build();
+
+      const pages = countPages(buf);
+      expect(pages).toBeGreaterThanOrEqual(2);
+      expect(pages).toBeLessThanOrEqual(3);
+
+      // Header text appears once per page
+      const extracted = extractPdfText(buf);
+      const headerMatches = extracted.match(/Scheduled Examination Papers|Venue \/ Room/g) ?? [];
+      const venueHeaderCount = (extracted.match(/Venue \/ Room/g) ?? []).length;
+      expect(venueHeaderCount).toBe(pages);
+      expect(headerMatches.length).toBeGreaterThanOrEqual(pages);
+      expect(bufferContains(buf, 'CS328')).toBe(true);
+    });
+  });
 });

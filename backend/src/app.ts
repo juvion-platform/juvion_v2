@@ -11,6 +11,7 @@ import { allowedOrigins } from './shared/http/allowed-origins';
 import apiRouter from './routes';
 import authRouter from './modules/auth/routes';
 import juviAppRouter from './modules/juvi-app/routes';
+import { publicVerifyHallTicketCtrl } from './modules/academics/exam-workflow-controller';
 import { juviStartupProblems } from './modules/juvi-app/startup-guard';
 
 // Register workflow definitions
@@ -80,6 +81,11 @@ if (!isE2ETesting) {
 }
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', version: '2.0.0' }));
+app.get(
+  '/api/public/hall-tickets/verify/:token',
+  rateLimit({ windowMs: 60_000, max: isDev || isE2ETesting ? 1000 : 30, message: { error: 'Too many verification attempts' } }),
+  publicVerifyHallTicketCtrl,
+);
 app.use('/api/auth', authRouter);
 app.use('/api/juvi-app', juviAppRouter);   // mobile API: own auth + own error envelope
 app.use('/api', apiRouter);

@@ -187,8 +187,8 @@ export async function deleteFinePenalty(req: AuthRequest, res: Response, next: N
 
 export async function listInvoices(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const { page, limit, status, studentId, semesterId } = req.query as any;
-    res.json(await service.listInvoices(req.collegeId!, Number(page) || 1, Number(limit) || 20, status, studentId, req.authScope, semesterId));
+    const { page, limit, status, studentId, semesterId, search } = req.query as any;
+    res.json(await service.listInvoices(req.collegeId!, Number(page) || 1, Number(limit) || 20, status, studentId, req.authScope, semesterId, search));
   } catch (err) { next(err); }
 }
 export async function getInvoice(req: AuthRequest, res: Response, next: NextFunction) {
@@ -1379,3 +1379,10 @@ export async function confirmVendorPaymentCtrl(req: AuthRequest, res: Response, 
 export async function generateRevenueReportCtrl(req: AuthRequest, res: Response, next: NextFunction) {
   try { res.status(201).json(await feeLifecycleService.generateRevenueReport(req.collegeId!, req.body, who(req))); } catch (e) { next(e); }
 }
+
+// ── Examination Session Fees (Finance-authorized delegation) ───
+import * as examWorkflow from '../academics/exam-workflow-controller';
+export const previewSessionExamFeesCtrl = examWorkflow.previewSessionExamFeesCtrl;
+export const generateBulkSessionExamFeesCtrl = examWorkflow.generateBulkSessionExamFeesCtrl;
+export const reconcileSessionPaymentsCtrl = examWorkflow.reconcileSessionPaymentsCtrl;
+export const getSessionOutstandingFeeReportCtrl = examWorkflow.getSessionOutstandingFeeReportCtrl;

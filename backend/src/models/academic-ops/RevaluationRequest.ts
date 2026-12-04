@@ -14,6 +14,7 @@ export interface IRevaluationRequest extends Document {
   feePaid: boolean;
   submittedAt: Date;
   completedAt?: Date;
+  examSessionId?: Schema.Types.ObjectId;
 }
 
 const schema = new Schema<IRevaluationRequest>({
@@ -30,6 +31,7 @@ const schema = new Schema<IRevaluationRequest>({
   feePaid: { type: Boolean, required: true, default: false },
   submittedAt: { type: Date, required: true },
   completedAt: Date,
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, courseId: 1, semesterId: 1 }, { unique: true });

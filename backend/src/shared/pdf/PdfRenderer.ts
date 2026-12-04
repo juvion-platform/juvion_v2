@@ -54,6 +54,12 @@ export interface TableInput {
   headers: string[];
   rows: Array<Array<string | number>>;
   title?: string;
+  /** Optional relative or absolute weights per column; normalized to fit usable table width. */
+  columnWidths?: number[];
+  /** Optional text alignment per column. Defaults to 'left'. */
+  columnAligns?: Array<'left' | 'center' | 'right'>;
+  /** Body/header font size in pt. Defaults to 9.5. */
+  fontSize?: number;
 }
 
 export interface TotalsInput {
@@ -167,55 +173,108 @@ export class PdfRenderer {
   }
 
   table(input: TableInput): this {
-    const { headers, rows, title } = input;
+    const { headers, rows, title, columnWidths, columnAligns, fontSize = 9.5 } = input;
     this.ops.push((doc) => {
       const left = doc.page.margins.left;
       const usableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
       const colCount = Math.max(1, headers.length);
-      const colWidth = usableWidth / colCount;
-      const rowHeight = 20;
+      const colWidths = this.resolveColumnWidths(colCount, usableWidth, columnWidths);
+      const colOffsets: number[] = [];
+      let runningOffset = 0;
+      for (const w of colWidths) {
+        colOffsets.push(runningOffset);
+        runningOffset += w;
+      }
+
+      const padX = 5;
+      const padY = 5;
+      const lineGap = 2;
+      const minRowHeight = Math.ceil(fontSize + padY * 2 + 3);
+      const maxY = doc.page.height - doc.page.margins.bottom - 4;
+
+      const measureCellsHeight = (cells: Array<string | number>, bold: boolean): number => {
+        doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(fontSize);
+        let maxTextH = 0;
+        for (let i = 0; i < colCount; i++) {
+          const text = String(cells[i] ?? '');
+          const cellW = Math.max(10, colWidths[i]! - padX * 2);
+          const h = text.length > 0 ? doc.heightOfString(text, { width: cellW, lineGap }) : fontSize;
+          if (h > maxTextH) maxTextH = h;
+        }
+        return Math.max(minRowHeight, Math.ceil(maxTextH) + padY * 2);
+      };
+
+      const headerHeight = measureCellsHeight(headers, true);
+      const titleReserve = title ? 22 : 0;
+      const firstRowHeight = rows.length > 0 ? measureCellsHeight(rows[0]!, false) : 0;
+
+      if (doc.y + titleReserve + headerHeight + firstRowHeight > maxY && doc.y > doc.page.margins.top) {
+        doc.addPage();
+        doc.y = doc.page.margins.top;
+      }
 
       if (title) {
         doc.font('Helvetica-Bold').fontSize(12).text(title, left, doc.y);
-        doc.moveDown(0.3);
+        doc.moveDown(0.35);
       }
 
-      // Header row.
-      let y = doc.y;
-      doc
-        .rect(left, y - 2, usableWidth, rowHeight)
-        .fillColor('#EEEEEE')
-        .fill()
-        .fillColor('black');
-      doc.font('Helvetica-Bold').fontSize(10);
-      headers.forEach((h, i) => {
-        doc.text(h, left + i * colWidth + 4, y + 4, {
-          width: colWidth - 8,
-        });
-      });
-      y += rowHeight;
-
-      // Body rows.
-      doc.font('Helvetica').fontSize(10);
-      for (const row of rows) {
-        row.forEach((cell, i) => {
-          doc.text(String(cell), left + i * colWidth + 4, y + 4, {
-            width: colWidth - 8,
+      const renderHeader = (startY: number) => {
+        doc
+          .rect(left, startY, usableWidth, headerHeight)
+          .fillColor('#EEEEEE')
+          .fill()
+          .fillColor('black');
+        doc
+          .strokeColor('#CCCCCC')
+          .lineWidth(0.5)
+          .moveTo(left, startY + headerHeight)
+          .lineTo(left + usableWidth, startY + headerHeight)
+          .stroke()
+          .strokeColor('black')
+          .lineWidth(1);
+        doc.font('Helvetica-Bold').fontSize(fontSize).fillColor('black');
+        headers.forEach((h, i) => {
+          const cellW = Math.max(10, colWidths[i]! - padX * 2);
+          doc.text(String(h), left + colOffsets[i]! + padX, startY + padY, {
+            width: cellW,
+            lineGap,
+            align: columnAligns?.[i] ?? 'left',
           });
         });
-        // Thin divider.
+        return startY + headerHeight;
+      };
+
+      let y = renderHeader(doc.y);
+
+      // Body rows with dynamic row heights and automatic page-break pagination.
+      for (const row of rows) {
+        const rowH = measureCellsHeight(row, false);
+        if (y + rowH > maxY && y > doc.page.margins.top + headerHeight) {
+          doc.addPage();
+          y = renderHeader(doc.page.margins.top);
+        }
+        doc.font('Helvetica').fontSize(fontSize).fillColor('black');
+        for (let i = 0; i < colCount; i++) {
+          const cellText = String(row[i] ?? '');
+          const cellW = Math.max(10, colWidths[i]! - padX * 2);
+          doc.text(cellText, left + colOffsets[i]! + padX, y + padY, {
+            width: cellW,
+            lineGap,
+            align: columnAligns?.[i] ?? 'left',
+          });
+        }
+        // Thin divider at exact bottom of wrapped row.
         doc
           .strokeColor('#DDDDDD')
-          .lineWidth(0.3)
-          .moveTo(left, y + rowHeight)
-          .lineTo(left + usableWidth, y + rowHeight)
+          .lineWidth(0.35)
+          .moveTo(left, y + rowH)
+          .lineTo(left + usableWidth, y + rowH)
           .stroke();
         doc.strokeColor('black').lineWidth(1);
-        y += rowHeight;
+        y += rowH;
       }
-      doc.y = y;
+      doc.y = Math.min(y + 8, doc.page.height - doc.page.margins.bottom);
       doc.x = left;
-      doc.moveDown(0.5);
     });
     return this;
   }
@@ -254,32 +313,49 @@ export class PdfRenderer {
   footer(input: FooterInput): this {
     const { left, center, right } = input;
     this.ops.push((doc) => {
-      // Render footer at the bottom of the current page.
+      // Render footer inside the bottom margin band without triggering auto-pagination.
       const marginLeft = doc.page.margins.left;
       const marginRight = doc.page.margins.right;
-      const bottom = doc.page.height - doc.page.margins.bottom + 10;
+      const prevBottomMargin = doc.page.margins.bottom;
+      const prevX = doc.x;
+      const prevY = doc.y;
+      const bottom = doc.page.height - prevBottomMargin + 12;
       const usableWidth = doc.page.width - marginLeft - marginRight;
       const colWidth = usableWidth / 3;
 
-      doc.font('Helvetica').fontSize(9).fillColor('#555555');
+      doc.page.margins.bottom = 0;
+      try {
+        doc.font('Helvetica').fontSize(9).fillColor('#555555');
 
-      if (left) {
-        doc.text(left, marginLeft, bottom, { width: colWidth, align: 'left' });
+        if (left) {
+          doc.text(left, marginLeft, bottom, { width: colWidth, align: 'left', lineBreak: false });
+        }
+        if (center) {
+          doc.text(center, marginLeft + colWidth, bottom, {
+            width: colWidth,
+            align: 'center',
+            lineBreak: false,
+          });
+        }
+        if (right) {
+          doc.text(right, marginLeft + 2 * colWidth, bottom, {
+            width: colWidth,
+            align: 'right',
+            lineBreak: false,
+          });
+        }
+        doc.fillColor('black');
+      } finally {
+        doc.page.margins.bottom = prevBottomMargin;
+        doc.x = prevX;
+        doc.y = prevY;
       }
-      if (center) {
-        doc.text(center, marginLeft + colWidth, bottom, {
-          width: colWidth,
-          align: 'center',
-        });
-      }
-      if (right) {
-        doc.text(right, marginLeft + 2 * colWidth, bottom, {
-          width: colWidth,
-          align: 'right',
-        });
-      }
-      doc.fillColor('black');
     });
+    return this;
+  }
+
+  custom(op: DrawOp): this {
+    this.ops.push(op);
     return this;
   }
 
@@ -338,6 +414,22 @@ export class PdfRenderer {
   }
 
   // ──────────────────────────────── internals ────────────────────────────────
+
+  private resolveColumnWidths(
+    colCount: number,
+    usableWidth: number,
+    columnWidths?: number[],
+  ): number[] {
+    if (!columnWidths || columnWidths.length !== colCount) {
+      return Array.from({ length: colCount }, () => usableWidth / colCount);
+    }
+    const positive = columnWidths.map((w) => (Number.isFinite(w) && w > 0 ? w : 1));
+    const total = positive.reduce((sum, w) => sum + w, 0);
+    if (total <= 0) {
+      return Array.from({ length: colCount }, () => usableWidth / colCount);
+    }
+    return positive.map((w) => (w / total) * usableWidth);
+  }
 
   private createDocument(): InstanceType<typeof PDFDocument> {
     return new PDFDocument({

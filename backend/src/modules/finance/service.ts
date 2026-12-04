@@ -84,16 +84,16 @@ export async function getStats(collegeId: string) {
     Refund.countDocuments({ collegeId }),
     Budget.countDocuments({ collegeId }),
     Expense.countDocuments({ collegeId }),
-    Invoice.countDocuments({ collegeId }),
+    Invoice.countDocuments({ collegeId, status: { $ne: 'initializing' } }),
     FinePenalty.countDocuments({ collegeId }),
     FeeLineItem.countDocuments({ collegeId, status: 'pending' }),
     FeeLineItem.countDocuments({ collegeId, status: 'overdue' }),
     // Overdue on the pin→invoice billing path: issued, past due, not settled.
-    // `draft` is excluded because nothing was ever presented to the payer.
+    // `draft` and staging `initializing` are excluded because nothing was presented to the payer.
     Invoice.countDocuments({
       collegeId,
       dueDate: { $lt: new Date() },
-      status: { $nin: ['paid', 'cancelled', 'written_off', 'draft'] },
+      status: { $nin: ['paid', 'cancelled', 'written_off', 'draft', 'initializing'] },
     }),
   ]);
 
@@ -300,8 +300,26 @@ export async function createPayment(collegeId: string, data: any, who: string) {
   // student's balance so recording a payment reduces Accounts Receivable live.
   let targetInvoice: IInvoice | null = null;
   if (data.invoiceId) {
+    if (Number(data.amount) <= 0) {
+      throw new AppError(400, 'Payment amount must be greater than zero');
+    }
     targetInvoice = await Invoice.findOne({ _id: data.invoiceId, collegeId, studentId: data.studentId });
     if (!targetInvoice) throw new AppError(400, 'Invoice not found for this student');
+    if (['initializing', 'cancelled', 'written_off'].includes(targetInvoice.status)) {
+      throw new AppError(409, `Invoice with status "${targetInvoice.status}" cannot accept payment`);
+    }
+    const txRef = typeof data.transactionRef === 'string' ? data.transactionRef.trim() : '';
+    if (txRef) {
+      const dupTx = await Payment.exists({
+        collegeId,
+        invoiceId: targetInvoice._id,
+        transactionRef: txRef,
+        status: 'success',
+      });
+      if (dupTx) {
+        throw new AppError(409, 'A payment with this transaction reference already exists for this invoice');
+      }
+    }
     // Overpayment guard, BEFORE writing the Payment. Sum prior successful payments.
     const [agg] = await Payment.aggregate([
       { $match: { collegeId: new mongoose.Types.ObjectId(collegeId), invoiceId: targetInvoice._id, status: 'success' } },
@@ -566,12 +584,16 @@ export async function deleteFinePenalty(collegeId: string, id: string, who: stri
 
 // ═══ Invoices ═════════════════════════════════════════════
 
-export async function listInvoices(collegeId: string, page = 1, limit = 20, status?: string, studentId?: string, authScope?: AuthScope, semesterId?: string) {
+export async function listInvoices(collegeId: string, page = 1, limit = 20, status?: string, studentId?: string, authScope?: AuthScope, semesterId?: string, search?: string) {
   const filter: any = { collegeId };
   if (status) filter.status = status;
   if (studentId) filter.studentId = studentId;
   // Drill-down from the billing-history table.
   if (semesterId) filter.semesterId = semesterId;
+  if (search && search.trim()) {
+    const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.invoiceNumber = { $regex: escaped, $options: 'i' };
+  }
   if (authScope) applyAuthScope(filter, authScope, { selfField: 'studentId' });
   return paginate(Invoice, filter, page, limit, { createdAt: -1 }, [STUDENT_POPULATE] as any);
 }
@@ -590,20 +612,30 @@ export async function createInvoice(collegeId: string, data: any, who: string) {
 }
 
 export async function updateInvoice(collegeId: string, id: string, data: any, who: string) {
-  const doc = await Invoice.findOneAndUpdate({ _id: id, collegeId }, data, { new: true });
+  await assertInvoiceCrudAllowed(collegeId, id);
+  const doc = await Invoice.findOneAndUpdate({ _id: id, collegeId, status: { $ne: 'initializing' }, examSessionId: { $exists: false } }, data, { new: true });
   if (!doc) throw new AppError(404, 'Invoice not found');
   await createAuditLog({ collegeId, entityType: 'Invoice', entityId: id, entityName: doc.invoiceNumber, action: 'update', changes: [], performedBy: who });
   return doc;
 }
 
 export async function deleteInvoice(collegeId: string, id: string, who: string) {
-  const doc = await Invoice.findOneAndDelete({ _id: id, collegeId });
+  await assertInvoiceCrudAllowed(collegeId, id);
+  const doc = await Invoice.findOneAndDelete({ _id: id, collegeId, status: { $ne: 'initializing' }, examSessionId: { $exists: false } });
   if (!doc) throw new AppError(404, 'Invoice not found');
   await createAuditLog({ collegeId, entityType: 'Invoice', entityId: id, entityName: doc.invoiceNumber, action: 'delete', changes: [], performedBy: who });
   return doc;
 }
 
 // ═══ Budget ═══════════════════════════════════════════════
+
+async function assertInvoiceCrudAllowed(collegeId: string, id: unknown) {
+  const invoice = await Invoice.findOne({ _id: id, collegeId }).select('status examSessionId').lean();
+  if (!invoice) throw new AppError(404, 'Invoice not found');
+  if (invoice.status === 'initializing' || invoice.examSessionId) {
+    throw new AppError(409, 'Examination invoices must be changed through the examination fee workflow; initialization and ledger amounts are protected');
+  }
+}
 
 export async function listBudgets(collegeId: string, page = 1, limit = 20, academicYearId?: string, authScope?: AuthScope) {
   const filter: any = { collegeId };
@@ -1439,63 +1471,17 @@ export async function generateEnrolmentInvoice(
 }
 
 export async function generateExamFeeInvoiceBatch(
-  collegeId: string,
-  semesterId: string,
-  examType: string,
-  feeAmount: number,
-  studentIds: string[],
-  performedBy: string,
+  _collegeId: string,
+  _semesterId: string,
+  _examType: string,
+  _feeAmount: number,
+  _studentIds: string[],
+  _performedBy: string,
 ) {
-  const batchId = `BATCH-${Date.now()}`;
-  let generated = 0;
-
-  const dueDate = new Date();
-  dueDate.setDate(dueDate.getDate() + 15);
-
-  for (const studentId of studentIds) {
-    const invoiceNumber = `INV-${new Date().getFullYear()}-${Date.now()}-${generated}`;
-    const invoice = await Invoice.create({
-      collegeId,
-      invoiceNumber,
-      studentId,
-      type: 'fee',
-      examType,
-      items: [{ description: `${examType} Exam Fee`, amount: feeAmount }],
-      totalAmount: feeAmount,
-      netPayable: feeAmount,
-      scholarshipAllocated: 0,
-      concessionApplied: 0,
-      dueDate,
-      status: 'generated',
-      semesterId,
-      batchId,
-    });
-
-    await InvoiceLineItem.create({
-      collegeId,
-      invoiceId: invoice._id,
-      description: `${examType} Exam Fee`,
-      grossAmount: feeAmount,
-      scholarshipAllocated: 0,
-      concessionApplied: 0,
-      netAmount: feeAmount,
-      status: 'active',
-    });
-
-    generated++;
-  }
-
-  await createAuditLog({
-    collegeId,
-    entityType: 'Invoice',
-    entityId: batchId,
-    entityName: `Exam Batch ${batchId}`,
-    action: 'create',
-    changes: [],
-    performedBy,
-  });
-
-  return { generated, batchId };
+  throw new AppError(
+    409,
+    'Legacy batch exam fee invoice generation is disabled; use POST /api/finance/exam-fees/generate with examSessionId',
+  );
 }
 
 export async function generateAdHocInvoice(
@@ -1560,6 +1546,12 @@ export async function adjustInvoice(
 ) {
   const invoice = await Invoice.findOne({ _id: invoiceId, collegeId });
   if (!invoice) throw new AppError(404, 'Invoice not found');
+  if (invoice.examSessionId) {
+    throw new AppError(409, 'Session exam fee invoices cannot be adjusted here; manage exam waivers via /api/finance/exam-fees/waiver');
+  }
+  if (['initializing', 'cancelled', 'written_off'].includes(invoice.status)) {
+    throw new AppError(409, `Invoice with status "${invoice.status}" cannot be adjusted`);
+  }
 
   const changes: { field: string; displayName: string; oldValue: unknown; newValue: unknown }[] = [];
 
@@ -1609,6 +1601,9 @@ export async function adjustInvoice(
 export async function disputeInvoice(collegeId: string, invoiceId: string, _disputeReason: string, performedBy: string) {
   const invoice = await Invoice.findOne({ _id: invoiceId, collegeId });
   if (!invoice) throw new AppError(404, 'Invoice not found');
+  if (['initializing', 'cancelled', 'written_off'].includes(invoice.status)) {
+    throw new AppError(409, `Invoice with status "${invoice.status}" cannot be disputed`);
+  }
   if (!['sent', 'generated'].includes(invoice.status)) {
     throw new AppError(400, 'Only sent or generated invoices can be disputed');
   }
@@ -1632,6 +1627,9 @@ export async function disputeInvoice(collegeId: string, invoiceId: string, _disp
 export async function confirmInvoice(collegeId: string, invoiceId: string, performedBy: string) {
   const invoice = await Invoice.findOne({ _id: invoiceId, collegeId });
   if (!invoice) throw new AppError(404, 'Invoice not found');
+  if (['initializing', 'cancelled', 'written_off'].includes(invoice.status)) {
+    throw new AppError(409, `Invoice with status "${invoice.status}" cannot be confirmed`);
+  }
   if (invoice.status !== 'disputed') {
     throw new AppError(400, 'Only disputed invoices can be confirmed');
   }
@@ -1661,6 +1659,12 @@ export async function writeOffInvoice(
 ) {
   const invoice = await Invoice.findOne({ _id: invoiceId, collegeId });
   if (!invoice) throw new AppError(404, 'Invoice not found');
+  if (invoice.examSessionId) {
+    throw new AppError(409, 'Session exam fee invoices cannot be written off here; manage exam waivers via /api/finance/exam-fees/waiver');
+  }
+  if (['initializing', 'cancelled', 'written_off'].includes(invoice.status)) {
+    throw new AppError(409, `Invoice with status "${invoice.status}" cannot be written off`);
+  }
 
   const netPayable = invoice.netPayable ?? invoice.totalAmount;
   if (netPayable <= 0) {
@@ -1886,6 +1890,7 @@ export async function getInvoiceLineItem(collegeId: string, id: string) {
 }
 
 export async function createInvoiceLineItem(collegeId: string, data: any, performedBy: string) {
+  await assertInvoiceCrudAllowed(collegeId, data.invoiceId);
   const doc = await InvoiceLineItem.create({ ...data, collegeId });
   await createAuditLog({
     collegeId,
@@ -1900,6 +1905,9 @@ export async function createInvoiceLineItem(collegeId: string, data: any, perfor
 }
 
 export async function updateInvoiceLineItem(collegeId: string, id: string, data: any, performedBy: string) {
+  const existing = await InvoiceLineItem.findOne({ _id: id, collegeId }).select('invoiceId').lean();
+  if (!existing) throw new AppError(404, 'Invoice line item not found');
+  await assertInvoiceCrudAllowed(collegeId, existing.invoiceId);
   const doc = await InvoiceLineItem.findOneAndUpdate({ _id: id, collegeId }, data, { new: true });
   if (!doc) throw new AppError(404, 'Invoice line item not found');
   await createAuditLog({
@@ -1915,6 +1923,9 @@ export async function updateInvoiceLineItem(collegeId: string, id: string, data:
 }
 
 export async function deleteInvoiceLineItem(collegeId: string, id: string, performedBy: string) {
+  const existing = await InvoiceLineItem.findOne({ _id: id, collegeId }).select('invoiceId').lean();
+  if (!existing) throw new AppError(404, 'Invoice line item not found');
+  await assertInvoiceCrudAllowed(collegeId, existing.invoiceId);
   const doc = await InvoiceLineItem.findOneAndDelete({ _id: id, collegeId });
   if (!doc) throw new AppError(404, 'Invoice line item not found');
   await createAuditLog({
@@ -1970,6 +1981,9 @@ export async function processGatewayWebhook(
 
   const invoice = await Invoice.findOne({ _id: gatewayLog.invoiceId, collegeId });
   if (!invoice) throw new AppError(404, 'Invoice not found for this gateway order');
+  if (['initializing', 'cancelled', 'written_off'].includes(invoice.status)) {
+    throw new AppError(409, `Invoice with status "${invoice.status}" cannot accept payment`);
+  }
 
   const tx = await PaymentTransaction.create({
     collegeId,
@@ -2031,6 +2045,9 @@ export async function recordCounterPayment(
 ) {
   const invoice = await Invoice.findOne({ _id: invoiceId, collegeId });
   if (!invoice) throw new AppError(404, 'Invoice not found');
+  if (['initializing', 'cancelled', 'written_off'].includes(invoice.status)) {
+    throw new AppError(409, `Invoice with status "${invoice.status}" cannot accept payment`);
+  }
 
   const channel = paymentMode === 'dd' ? 'dd' : 'cash';
 
@@ -2171,6 +2188,11 @@ export async function manualMatchPayment(
 ) {
   const tx = await PaymentTransaction.findOne({ _id: paymentTransactionId, collegeId });
   if (!tx) throw new AppError(404, 'Payment transaction not found');
+  const targetInvoice = await Invoice.findOne({ _id: invoiceId, collegeId }).select('status').lean();
+  if (!targetInvoice) throw new AppError(404, 'Invoice not found');
+  if (['initializing', 'cancelled', 'written_off'].includes(targetInvoice.status)) {
+    throw new AppError(409, `Invoice with status "${targetInvoice.status}" cannot accept payment`);
+  }
   if (tx.reconciliationStatus !== 'discrepancy') {
     throw new AppError(400, 'Only discrepancy transactions can be manually matched');
   }
@@ -3152,8 +3174,10 @@ export async function applyMeritScholarshipBatch(
   maxRecipients: number,
   performedBy: string,
 ) {
+  // 012 P11 — merit is judged on official results only, never draft or in-review ones.
   const results = await SemesterResult.find({
     collegeId,
+    status: 'published',
     cgpa: { $gte: minCGPA },
   }).sort({ cgpa: -1 }).limit(maxRecipients).lean();
 
@@ -4205,7 +4229,7 @@ export async function syncStudentFinancialStatus(collegeId: string, studentId: s
   const unpaidCount = await Invoice.countDocuments({
     collegeId,
     studentId,
-    status: { $nin: ['paid', 'cancelled', 'written_off'] },
+    status: { $nin: ['paid', 'cancelled', 'written_off', 'initializing'] },
   });
 
   let feeStatus: 'paid' | 'partial' | 'overdue' | 'clear';
@@ -4273,7 +4297,7 @@ export async function checkFinancialClearance(collegeId: string, studentId: stri
   const unpaidCount = await Invoice.countDocuments({
     collegeId,
     studentId,
-    status: { $nin: ['paid', 'cancelled', 'written_off'] },
+    status: { $nin: ['paid', 'cancelled', 'written_off', 'initializing'] },
   });
 
   const activeDefaulters = await DefaulterRecord.countDocuments({
@@ -4363,7 +4387,10 @@ export async function receiveIndependentHardship(
 export async function getRevenueDashboard(collegeId: string, academicYearId?: string) {
   // Same Mongoose aggregate-casting gotcha as getStats.
   const cidObj = new mongoose.Types.ObjectId(collegeId);
-  const invoiceFilter: Record<string, unknown> = { collegeId: cidObj };
+  const invoiceFilter: Record<string, unknown> = {
+    collegeId: cidObj,
+    status: { $nin: ['initializing', 'cancelled', 'written_off'] },
+  };
   if (academicYearId) {
     const feeAgreements = await FeeAgreement.find({ collegeId, academicYearId }).select('_id').lean();
     const feeAgreementIds = feeAgreements.map(fa => fa._id);
@@ -4547,7 +4574,7 @@ export async function orchestrateGatewayPayment(
     _id: { $in: data.invoiceIds },
     collegeId,
     studentId: data.studentId,
-    status: { $nin: ['paid', 'cancelled', 'written_off'] },
+    status: { $nin: ['paid', 'cancelled', 'written_off', 'initializing'] },
   }).lean();
 
   if (invoices.length === 0) throw new AppError(404, 'No payable invoices found');

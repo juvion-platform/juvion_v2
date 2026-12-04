@@ -101,7 +101,7 @@ function assertOwnAttachments(collegeId: string, attachments: INoticeAttachment[
   }
 }
 
-export async function publishNotice(collegeId: string, scope: PublisherScope, input: PublishInput, performedBy: string): Promise<LeanNotice> {
+export async function publishNotice(collegeId: string, scope: PublisherScope, input: PublishInput, performedBy: string, deliveryKey?: string): Promise<LeanNotice> {
   if (input.purpose === 'welcome' && scope.kind !== 'college') throw new AppError(403, 'Only college offices publish welcome notices');
   assertOwnAttachments(collegeId, input.attachments);
   const rules = narrowToScope(scope, input.audience.rules);
@@ -111,7 +111,7 @@ export async function publishNotice(collegeId: string, scope: PublisherScope, in
   const welcome = input.purpose === 'welcome';
   if (!welcome && resolveAudience(rules, graph).length === 0) throw new AppError(400, 'This audience has no members');
 
-  const notice = await Notice.create({
+  const values = {
     collegeId, title: input.title, body: input.body, attachments: input.attachments,
     publisher: { personId: scope.personId, userId: scope.userId, office: scope.office },
     audience: { rules, line: audienceLine(rules, graph) },
@@ -119,7 +119,20 @@ export async function publishNotice(collegeId: string, scope: PublisherScope, in
     ackCommentAllowed: input.ackCommentAllowed, priority: input.priority, purpose: input.purpose,
     confidential: input.confidential, urgentReason: input.priority === 'urgent' ? input.urgentReason ?? null : null,
     ...(welcome ? { status: 'published', publishedAt: new Date(), counts: { audience: 0, onJuvi: 0 } } : { status: 'publishing' }),
-  });
+  };
+  let notice;
+  if (deliveryKey) {
+    try {
+      notice = await Notice.findOneAndUpdate({ collegeId, deliveryKey },
+        { $setOnInsert: { ...values, deliveryKey } }, { upsert: true, new: true, runValidators: true });
+    } catch (error: any) {
+      if (error?.code !== 11000) throw error;
+      notice = await Notice.findOne({ collegeId, deliveryKey });
+    }
+    if (!notice) throw new AppError(409, 'Notice publication conflict; retry');
+  } else {
+    notice = await Notice.create(values);
+  }
   const noticeId = String(notice._id);
   // Audit before emit: a failed audit write must never leave a notice already
   // queued for delivery (spec §10 R7) — so it must never be possible for the

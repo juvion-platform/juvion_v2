@@ -428,7 +428,7 @@ describe('Fee Configuration — e2e workflow coverage (T18)', () => {
         totalCreditsRegistered: 22,
         backlogs: 0,
         result: 'pass',
-        status: 'computed',
+        status: 'published', // 012 — promotion acts on published results only
       });
 
       studentIds.push(s.student._id as Types.ObjectId);
@@ -490,7 +490,7 @@ describe('Fee Configuration — e2e workflow coverage (T18)', () => {
         totalCreditsRegistered: 22,
         backlogs: 0,
         result: 'pass',
-        status: 'computed',
+        status: 'published', // 012 — promotion acts on published results only
       });
       studentIds.push(s.student._id as Types.ObjectId);
     }

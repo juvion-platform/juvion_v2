@@ -22,7 +22,7 @@ export async function getFeeStatusWidget(collegeId: string, studentId: string) {
   const invoices = await Invoice.find({
     collegeId,
     studentId,
-    status: { $nin: ['draft', 'cancelled'] },
+    status: { $nin: ['draft', 'cancelled', 'written_off', 'initializing'] },
   })
     .sort({ issuedDate: -1 })
     .lean();
@@ -265,7 +265,7 @@ async function handleBalanceInquiry(collegeId: string, studentId: string) {
   const invoices = await Invoice.find({
     collegeId,
     studentId,
-    status: { $nin: ['draft', 'cancelled'] },
+    status: { $nin: ['draft', 'cancelled', 'written_off', 'initializing'] },
   }).lean();
 
   const totalFees = invoices.reduce(
@@ -542,10 +542,10 @@ export async function processJuviPayment(
   }
 
   const invalidInvoices = invoices.filter(
-    (inv) => inv.status === 'paid' || inv.status === 'cancelled',
+    (inv) => ['paid', 'cancelled', 'written_off', 'initializing'].includes(inv.status),
   );
   if (invalidInvoices.length > 0) {
-    throw new AppError(400, 'One or more invoices are already paid or cancelled');
+    throw new AppError(400, 'One or more invoices are not payable (already paid, cancelled, written off, or initializing)');
   }
 
   // Calculate total amount
@@ -608,7 +608,7 @@ export async function predictDefaultRisk(collegeId: string, studentId: string) {
       Invoice.find({
         collegeId,
         studentId,
-        status: { $nin: ['draft', 'cancelled'] },
+        status: { $nin: ['draft', 'cancelled', 'written_off', 'initializing'] },
       }).lean(),
       PaymentTransaction.find({ collegeId, studentId })
         .sort({ paymentDate: -1 })

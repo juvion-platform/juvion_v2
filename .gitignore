@@ -31,3 +31,4 @@ mobile/packages/juvi_api/build/
 mobile/ios/Pods/
 mobile/android/.gradle/
 mobile/android/local.properties
+backend/.exam-vault/

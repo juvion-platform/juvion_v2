@@ -9,8 +9,13 @@ export interface IBacklog extends Document {
   attempts: number;
   currentStatus: string;
   clearedInSemesterId?: Schema.Types.ObjectId;
+  clearedBySessionId?: Schema.Types.ObjectId;
   clearedGrade?: string;
   clearedAt?: Date;
+  examSessionId?: Schema.Types.ObjectId;
+  lastExamSessionId?: Schema.Types.ObjectId;
+  resultVersion?: number;
+  lastMarkStatus?: string;
 }
 
 const schema = new Schema<IBacklog>({
@@ -22,8 +27,13 @@ const schema = new Schema<IBacklog>({
   attempts: { type: Number, required: true, default: 0 },
   currentStatus: { type: String, enum: ['created', 'registered_for_supplementary', 'appeared', 'cleared', 'persists'], default: 'created' },
   clearedInSemesterId: { type: Schema.Types.ObjectId, ref: 'Semester' },
+  clearedBySessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession' },
   clearedGrade: String,
   clearedAt: Date,
+  examSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession', index: true },
+  lastExamSessionId: { type: Schema.Types.ObjectId, ref: 'ExamSession' },
+  resultVersion: { type: Number },
+  lastMarkStatus: { type: String },
 }, { timestamps: true });
 
 schema.index({ collegeId: 1, studentId: 1, courseId: 1 }, { unique: true });

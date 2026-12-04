@@ -37,6 +37,7 @@ export interface INoticeReminder { at: Date; by: string }
 
 export interface INotice extends Document {
   collegeId: Types.ObjectId;
+  deliveryKey?: string;
   title: string;
   body: string;
   attachments: INoticeAttachment[];
@@ -74,6 +75,7 @@ const reminderSchema = new Schema<INoticeReminder>({ at: { type: Date, required:
 const schema = new Schema<INotice>(
   {
     collegeId: { type: Schema.Types.ObjectId, required: true, index: true },
+    deliveryKey: { type: String },
     title: { type: String, required: true, trim: true, maxlength: NOTICE_TITLE_MAX },
     body: { type: String, required: true, maxlength: NOTICE_BODY_MAX },
     attachments: {
@@ -126,5 +128,8 @@ schema.index({ status: 1, createdAt: 1 });
 
 /** A lean read of a Notice: fields only, no Document methods. */
 export type LeanNotice = Omit<INotice, keyof Document> & { _id: Types.ObjectId };
+
+
+schema.index({ collegeId: 1, deliveryKey: 1 }, { unique: true, partialFilterExpression: { deliveryKey: { $type: 'string' } } });
 
 export const Notice = model<INotice>('Notice', schema);

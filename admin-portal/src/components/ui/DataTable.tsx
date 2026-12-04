@@ -12,6 +12,9 @@ interface Column<T> {
   sortable?: boolean;
   /** Custom comparable value when the raw field isn't directly sortable. */
   sortValue?: (row: T) => string | number | Date | null | undefined;
+  /** Optional cell width / alignment class applied to th and td. */
+  className?: string;
+  headerClassName?: string;
 }
 
 interface Props<T> {
@@ -137,14 +140,14 @@ export default function DataTable<T extends Record<string, any>>({
               const ariaSort = active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none';
               if (!canSort) {
                 return (
-                  <th key={col.key} className="px-4 py-3 text-left font-medium text-gray-600">{col.label}</th>
+                  <th key={col.key} className={`px-4 py-3 text-left font-medium text-gray-600 ${col.headerClassName || col.className || ''}`}>{col.label}</th>
                 );
               }
               return (
                 <th
                   key={col.key}
                   aria-sort={ariaSort}
-                  className="px-4 py-3 text-left font-medium text-gray-600"
+                  className={`px-4 py-3 text-left font-medium text-gray-600 ${col.headerClassName || col.className || ''}`}
                 >
                   <button
                     type="button"
@@ -220,7 +223,7 @@ export default function DataTable<T extends Record<string, any>>({
                 {...extra}
               >
                 {columns.map(col => (
-                  <td key={col.key} className="px-4 py-3">{col.render ? col.render(row) : row[col.key]}</td>
+                  <td key={col.key} className={`px-4 py-3 ${col.className || ''}`}>{col.render ? col.render(row) : row[col.key]}</td>
                 ))}
               </tr>
             );
