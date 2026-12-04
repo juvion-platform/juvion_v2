@@ -159,14 +159,10 @@ export async function createSyntheticExamBase(phasePrefix: string): Promise<{
     isCurrent: false,
   });
 
-  const deptList = await getJson<{ items?: any[] }>(principalApi, '/api/academics/departments', { limit: 50 });
-  const existingDept = (deptList.items ?? []).find((d: any) => d.code === 'E2E-CSE') ?? (deptList.items ?? [])[0];
-  const department =
-    existingDept ??
-    (await postJson(principalApi, '/api/academics/departments', {
-      code: `DEPT-${tag}`,
-      name: `Department ${tag}`,
-    }));
+  const department = await postJson(principalApi, '/api/academics/departments', {
+    code: `DEPT-${tag}`,
+    name: `Department ${tag}`,
+  });
 
   // 2. Isolated Regulation, Programme, Branch, Batch, Semester, Section, Course
   const regulation = await postJson(principalApi, '/api/academics/regulations', {
