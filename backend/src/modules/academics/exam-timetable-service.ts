@@ -1047,11 +1047,14 @@ export async function exportSessionTimetablePdf(
     .table({
       title: 'Scheduled Examination Papers',
       headers: ['Date', 'Time', 'Course', 'Venue / Room', 'Status', 'Rev'],
+      columnWidths: [68, 74, 145, 106, 70, 32],
+      columnAligns: ['left', 'left', 'left', 'left', 'center', 'center'],
+      fontSize: 9,
       rows: items.map((s: any) => [
         toDateKey(s.date),
         `${s.startTime}–${s.endTime}`,
         s.courseId ? `${s.courseId.code} — ${s.courseId.name}` : '—',
-        s.venue || (s.roomId ? `${s.roomId.code}` : '—'),
+        s.venue || (s.roomId ? (s.roomId.name ? `${s.roomId.code} — ${s.roomId.name}` : `${s.roomId.code}`) : '—'),
         String(s.status).toUpperCase(),
         `v${s.revisionNumber ?? 1}`,
       ]),
