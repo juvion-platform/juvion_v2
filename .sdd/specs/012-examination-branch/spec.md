@@ -237,22 +237,25 @@ correction.
 - **AC15.2** Preview → verification → board review → approval → publication follows the configured
   hierarchy. Corrections create a new result version and a republication.
 
-### Story 16 — Post-examination (Phase 6)
+### Story 16 — Post-examination (Phase 6 — **DEFERRED / PAUSED POST-PHASE-5 PR**)
 
 - **AC16.1** Revaluation and recounting recompute grade, SGPA/CGPA and backlog; an increase never
   forces a pass.
 - **AC16.2** Supplementary and improvement attempts are separate sessions; history is preserved.
 
-### Story 17 — Certificates and documents (Phase 7)
+### Story 17 — Certificates and documents (Phase 7 — **DEFERRED / PAUSED POST-PHASE-5 PR**)
 
 - **AC17.1** Grade cards, memos, transcripts and certificates are generated only from published
   records, use versioned signatures, and carry a verification QR.
 - **AC17.2** Every issuance is recorded; duplicates are marked as such.
 
-### Story 18 — Reports (Phase 7)
+### Story 18 — Reports (Phase 7 — **DEFERRED / PAUSED POST-PHASE-5 PR**)
 
 - **AC18.1** Exam reports are registered in the governance report engine with `scopeEligibility`.
 - **AC18.2** Reports export to Excel and PDF through the existing engine.
+
+> **Release Freeze & Continuation Note (`2026-12-04`):**
+> Phases 0–5 (Stories 1–15) are frozen, validated, and submitted for PR review into `main` on `feat/examination-branch-raghuram`. Phases 6–8 (Stories 16–18 plus mobile portal views) are intentionally paused and NOT marked complete. Resume Phases 6–8 on a fresh branch created from updated `main` after PR merge, beginning with `/sdd` Gate 2/3 validation of `revaluationrequests`, certificate/signature verification QR flows, and governance report registrations.
 
 ## 5. Out of scope
 

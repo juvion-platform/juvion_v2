@@ -279,6 +279,7 @@ AWS_S3_ENDPOINT=                # set for LocalStack/MinIO; forces path-style ad
 JUVI_RECEIPT_KEY=               # HMAC key for push receipts, ≥ 32 chars; required in production, dev derives one from JWT_SECRET
 FIREBASE_SERVICE_ACCOUNT_JSON=  # service-account JSON string; unset = fake (logging) push transport with a startup warning
 JUVI_PUSH_REQUIRED=             # 'true' makes FIREBASE_SERVICE_ACCOUNT_JSON required in production
+EXAM_VAULT_SECRET=              # secret key (>= 32 chars in production) used to derive AES-256-GCM keys for Phase 4 question paper vault storage
 ```
 
 > **Gotcha**: `MONGODB_URI` is what the backend actually reads. Earlier CI runs failed because only `MONGO_URI` was set. Set both for safety.
