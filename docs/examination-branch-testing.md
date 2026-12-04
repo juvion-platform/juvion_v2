@@ -74,3 +74,13 @@ All local role accounts are provisioned idempotently by `backend/src/scripts/see
 ### Phase 5 — Results, Hierarchy & Publication (`/exams/results`)
 - **Computation & Hierarchy:** Preview readiness -> Compute `SemesterResult` + `GradeCard` + `Backlog` updates -> transition `computed -> dept_verified -> board_review -> approved -> published` -> print Grade Card -> verify backlogs & analytics (`0` mock values).
 - **Versioned Correction (`v1 -> v(n+1)`):** Start a correction against an existing published result and confirm student-facing published `v1` records remain visible and unchanged while `v2` is still pending approval/republication, until `v2` is explicitly republished.
+
+---
+
+## 4. Reviewer Quick Smoke Walkthrough & Visual Reference
+
+For PR reviewers running a quick 5-minute verification against a freshly seeded dev/CI database (`npm run seed:e2e-users -w backend`, or synthetic `seed:exam-demo -w backend`):
+
+1. Start servers (`npm run dev:backend` & `npm run dev:portal`) or run targeted Playwright specs (`npx --workspace=e2e playwright test examination-branch.spec.ts exam-phase2.spec.ts exam-phase3.spec.ts exam-phase4.spec.ts exam-phase5.spec.ts`).
+2. Confirm RBAC role boundaries (`registrar`/`faculty` redirected from `/exams/*`; `faculty` retains `/academics/exam-duties` showing masked `dummyCode` scripts without student PII).
+3. Reference screenshots for verified Phases 1–5 states are stored in [docs/screenshots/examination-branch/](screenshots/examination-branch/).
